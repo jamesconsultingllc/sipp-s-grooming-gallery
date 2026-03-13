@@ -1,23 +1,27 @@
-import { motion } from "framer-motion";
-import { useInView } from "framer-motion";
+import { motion, useInView } from "framer-motion";
 import { useRef } from "react";
-import { Scissors, Sparkles, Crown } from "lucide-react";
+import { Scissors, Sparkles, Crown, Clock } from "lucide-react";
 
 const services = [
   {
     icon: Scissors,
     title: "Precision Fades",
-    description: "Signature skin fades, tapers, and custom cuts executed with surgical accuracy.",
+    description: "The signature \"Sipp Fade Worth the Wait\" — precision skin fades, tapers, and custom cuts with 20+ years of mastery.",
   },
   {
     icon: Sparkles,
     title: "Straight-Razor Work",
-    description: "Classic hot towel shaves, razor lineups, and detailed edge work for the sharpest finish.",
+    description: "Classic hot towel shaves, razor lineups, and detailed edge work. Plus innovative services like realistic beard crafting.",
   },
   {
     icon: Crown,
     title: "VIP Experience",
-    description: "Private grooming sessions for athletes, celebrities, and executives. Custom chair, premium service.",
+    description: "Private VIP lounge for athletes, celebrities, and executives. Custom exotic leather chairs, premium service, total discretion.",
+  },
+  {
+    icon: Clock,
+    title: "24/7 Availability",
+    description: "Open around the clock, seven days a week. Walk-ins welcome or book online through Booksy for guaranteed seating.",
   },
 ];
 
@@ -42,13 +46,13 @@ const ServicesSection = () => {
           </h2>
         </motion.div>
 
-        <div className="grid md:grid-cols-3 gap-8">
+        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
           {services.map((service, i) => (
             <motion.div
               key={service.title}
               initial={{ opacity: 0, y: 30 }}
               animate={inView ? { opacity: 1, y: 0 } : {}}
-              transition={{ duration: 0.6, delay: i * 0.15 }}
+              transition={{ duration: 0.6, delay: i * 0.1 }}
               className="bg-card border border-border p-8 hover:border-primary/50 transition-colors duration-500 group"
             >
               <service.icon className="w-8 h-8 text-primary mb-6 group-hover:scale-110 transition-transform duration-300" />

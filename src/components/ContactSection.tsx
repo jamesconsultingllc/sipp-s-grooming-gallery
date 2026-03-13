@@ -24,7 +24,6 @@ const ContactSection = () => {
         </motion.div>
 
         <div className="grid md:grid-cols-2 gap-12 max-w-4xl mx-auto">
-          {/* Info */}
           <motion.div
             initial={{ opacity: 0, x: -30 }}
             animate={inView ? { opacity: 1, x: 0 } : {}}
@@ -44,31 +43,37 @@ const ContactSection = () => {
               <div className="flex items-start gap-4">
                 <MapPin className="w-5 h-5 text-primary mt-0.5 shrink-0" />
                 <div>
-                  <p className="font-body text-foreground">Grand Prairie, Texas</p>
-                  <p className="font-body text-sm text-muted-foreground">Dallas–Fort Worth Metroplex</p>
+                  <p className="font-body text-foreground">2985 S State Highway 360, Suite 126</p>
+                  <p className="font-body text-sm text-muted-foreground">Grand Prairie, TX 75052</p>
                 </div>
               </div>
               <div className="flex items-start gap-4">
                 <Clock className="w-5 h-5 text-primary mt-0.5 shrink-0" />
                 <div>
-                  <p className="font-body text-foreground">Mon – Sat: By Appointment</p>
-                  <p className="font-body text-sm text-muted-foreground">Sunday: Closed</p>
+                  <p className="font-body text-foreground">Open 24/7</p>
+                  <p className="font-body text-sm text-muted-foreground">Walk-ins welcome · Appointments via Booksy</p>
                 </div>
               </div>
               <div className="flex items-start gap-4">
                 <Phone className="w-5 h-5 text-primary mt-0.5 shrink-0" />
-                <p className="font-body text-foreground">Contact for booking</p>
+                <a href="tel:9726069960" className="font-body text-foreground hover:text-primary transition-colors">
+                  (972) 606-9960
+                </a>
               </div>
               <div className="flex items-start gap-4">
                 <Instagram className="w-5 h-5 text-primary mt-0.5 shrink-0" />
-                <a href="#" className="font-body text-foreground hover:text-primary transition-colors">
+                <a
+                  href="https://instagram.com/sippthesurgeon"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-body text-foreground hover:text-primary transition-colors"
+                >
                   @sippthesurgeon
                 </a>
               </div>
             </div>
           </motion.div>
 
-          {/* CTA card */}
           <motion.div
             initial={{ opacity: 0, x: 30 }}
             animate={inView ? { opacity: 1, x: 0 } : {}}
@@ -79,15 +84,25 @@ const ContactSection = () => {
               Ready for the Experience?
             </h3>
             <p className="font-body text-muted-foreground mb-8 leading-relaxed">
-              Book your appointment at The Art of Barbering. Walk-ins welcome, 
-              but appointments guarantee your spot in the chair.
+              Book your appointment at The Art of Barbering. Walk-ins are always welcome, 
+              but appointments guarantee your spot in one of our 20+ exotic leather chairs.
             </p>
-            <a
-              href="#"
-              className="bg-gold-gradient text-primary-foreground font-body font-semibold text-sm px-8 py-3.5 tracking-wider uppercase text-center hover:opacity-90 transition-opacity"
-            >
-              Book Your Appointment
-            </a>
+            <div className="space-y-3">
+              <a
+                href="https://booksy.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block bg-gold-gradient text-primary-foreground font-body font-semibold text-sm px-8 py-3.5 tracking-wider uppercase text-center hover:opacity-90 transition-opacity"
+              >
+                Book on Booksy
+              </a>
+              <a
+                href="tel:9726069960"
+                className="block border border-primary text-primary font-body font-semibold text-sm px-8 py-3.5 tracking-wider uppercase text-center hover:bg-primary hover:text-primary-foreground transition-colors"
+              >
+                Call to Book
+              </a>
+            </div>
           </motion.div>
         </div>
       </div>

@@ -21,7 +21,7 @@ const services = [
   {
     icon: Clock,
     title: "24/7 Availability",
-    description: "Open around the clock, seven days a week. Walk-ins welcome or book online through Booksy for guaranteed seating.",
+    description: "Open around the clock, seven days a week. Walk-ins welcome for guaranteed surgical precision.",
   },
 ];
 

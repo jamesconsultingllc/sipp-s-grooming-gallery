@@ -34,18 +34,10 @@ const HeroSection = () => {
           </p>
           <div className="flex flex-wrap gap-4">
             <a
-              href="https://booksy.com"
-              target="_blank"
-              rel="noopener noreferrer"
+              href="tel:8175047313"
               className="bg-gold-gradient text-primary-foreground font-body font-semibold text-sm px-8 py-3.5 tracking-wider uppercase hover:opacity-90 transition-opacity"
             >
-              Book on Booksy
-            </a>
-            <a
-              href="tel:9726069960"
-              className="border border-primary text-primary font-body font-semibold text-sm px-8 py-3.5 tracking-wider uppercase hover:bg-primary hover:text-primary-foreground transition-colors"
-            >
-              (972) 606-9960
+              Call to Book
             </a>
           </div>
         </motion.div>

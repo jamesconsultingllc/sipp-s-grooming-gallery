@@ -1,45 +1,84 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Menu, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { Link, useLocation } from "react-router-dom";
 
 const navLinks = [
-  { label: "Home", href: "#home" },
-  { label: "About", href: "#about" },
-  { label: "Services", href: "#services" },
-  { label: "Gallery", href: "#gallery" },
-  { label: "Contact", href: "#contact" },
+  { label: "Home", href: "/" },
+  { label: "Services", href: "/#services" },
+  { label: "Gallery", href: "/#gallery" },
+  { label: "Contact", href: "/#contact" },
+  { label: "Biography", href: "/profile" },
 ];
 
 const Navbar = () => {
   const [open, setOpen] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    // If we're on the home page and have a hash, scroll to it on initial load/navigation
+    if (location.pathname === "/" && location.hash) {
+      const id = location.hash.substring(1);
+      const element = document.getElementById(id);
+      if (element) {
+        // Wait for components to mount/render
+        setTimeout(() => {
+          const yOffset = -80; // Offset for fixed navbar
+          const y = element.getBoundingClientRect().top + window.pageYOffset + yOffset;
+          window.scrollTo({ top: y, behavior: "smooth" });
+        }, 200);
+      }
+    }
+  }, [location]);
+
+  const handleNavClick = (href: string) => {
+    setOpen(false);
+    
+    // If it's an anchor on the current page (Home), scroll smoothly
+    if (href.startsWith("/#") && location.pathname === "/") {
+      const id = href.substring(2);
+      const element = document.getElementById(id);
+      if (element) {
+        const yOffset = -80; // Offset for fixed navbar
+        const y = element.getBoundingClientRect().top + window.pageYOffset + yOffset;
+        window.scrollTo({ top: y, behavior: "smooth" });
+      }
+    }
+  };
 
   return (
     <nav className="fixed top-0 left-0 right-0 z-50 bg-background/80 backdrop-blur-md border-b border-border">
       <div className="container mx-auto flex items-center justify-between py-4 px-6">
-        <a href="#home" className="font-display text-2xl font-bold text-gold-gradient tracking-wide">
+        <Link 
+          to="/" 
+          onClick={() => handleNavClick("/")}
+          className="font-display text-2xl font-bold text-gold-gradient tracking-wide"
+        >
           SIPP THE SURGEON
-        </a>
+        </Link>
 
         {/* Desktop */}
         <ul className="hidden md:flex items-center gap-8">
           {navLinks.map((link) => (
             <li key={link.href}>
-              <a
-                href={link.href}
+              <Link
+                to={link.href}
+                onClick={() => handleNavClick(link.href)}
                 className="text-sm font-body font-medium tracking-widest uppercase text-muted-foreground hover:text-primary transition-colors duration-300"
               >
                 {link.label}
-              </a>
+              </Link>
             </li>
           ))}
         </ul>
 
-        <a
-          href="#contact"
+        <Link
+          to="/#contact"
+          onClick={() => handleNavClick("/#contact")}
           className="hidden md:inline-block bg-gold-gradient text-primary-foreground font-body font-semibold text-sm px-6 py-2.5 tracking-wider uppercase hover:opacity-90 transition-opacity"
         >
           Book Now
-        </a>
+        </Link>
 
         {/* Mobile toggle */}
         <button
@@ -63,23 +102,23 @@ const Navbar = () => {
             <ul className="flex flex-col items-center gap-6 py-8">
               {navLinks.map((link) => (
                 <li key={link.href}>
-                  <a
-                    href={link.href}
-                    onClick={() => setOpen(false)}
+                  <Link
+                    to={link.href}
+                    onClick={() => handleNavClick(link.href)}
                     className="text-sm font-body font-medium tracking-widest uppercase text-muted-foreground hover:text-primary transition-colors"
                   >
                     {link.label}
-                  </a>
+                  </Link>
                 </li>
               ))}
               <li>
-                <a
-                  href="#contact"
-                  onClick={() => setOpen(false)}
+                <Link
+                  to="/#contact"
+                  onClick={() => handleNavClick("/#contact")}
                   className="bg-gold-gradient text-primary-foreground font-body font-semibold text-sm px-6 py-2.5 tracking-wider uppercase"
                 >
                   Book Now
-                </a>
+                </Link>
               </li>
             </ul>
           </motion.div>

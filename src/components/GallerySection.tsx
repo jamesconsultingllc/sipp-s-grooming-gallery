@@ -1,29 +1,45 @@
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useInView } from "framer-motion";
 import { useRef } from "react";
-import { X } from "lucide-react";
+import { X, ExternalLink } from "lucide-react";
+import { Link } from "react-router-dom";
 
-import gallery1 from "@/assets/gallery-1.jpg";
-import gallery2 from "@/assets/gallery-2.jpg";
-import gallery3 from "@/assets/gallery-3.jpg";
-import gallery4 from "@/assets/gallery-4.jpg";
-import gallery5 from "@/assets/gallery-5.jpg";
-import gallery6 from "@/assets/gallery-6.jpg";
+import fade1 from "@/assets/fade-1.jpg";
+import fade2 from "@/assets/fade-2.jpg";
+import fade3 from "@/assets/fade-3.jpg";
+import fade4 from "@/assets/fade-4.jpg";
+import fade5 from "@/assets/fade-5.jpg";
+import fade6 from "@/assets/fade-6.jpg";
+import beard1 from "@/assets/beard-1.jpg";
+import beard2 from "@/assets/beard-2.jpg";
+import design1 from "@/assets/design-1.jpg";
+import shopMain from "@/assets/shop-main.jpg";
+import sippAction1 from "@/assets/sipp-action-1.jpg";
 
-const images = [
-  { src: gallery1, alt: "High skin fade" },
-  { src: gallery2, alt: "Fresh lineup and beard trim" },
-  { src: gallery3, alt: "Precision taper fade" },
-  { src: gallery4, alt: "Buzz cut with edge-up" },
-  { src: gallery5, alt: "Designed fade with part" },
-  { src: gallery6, alt: "Textured curly top fade" },
+const allImages = [
+  { src: fade1, alt: "Precision skin fade" },
+  { src: fade2, alt: "High taper fade" },
+  { src: fade3, alt: "Drop fade" },
+  { src: fade4, alt: "Classic buzz cut" },
+  { src: fade5, alt: "Textured top fade" },
+  { src: fade6, alt: "Sharp lineup" },
+  { src: beard1, alt: "Clean beard shape" },
+  { src: beard2, alt: "Groomed full beard" },
+  { src: design1, alt: "Custom hair design" },
+  { src: shopMain, alt: "The Art of Barbering" },
+  { src: sippAction1, alt: "Sipp The Surgeon" },
 ];
 
 const GallerySection = () => {
   const ref = useRef(null);
   const inView = useInView(ref, { once: true, margin: "-100px" });
   const [selected, setSelected] = useState<number | null>(null);
+
+  // Randomly pick 6 images on mount
+  const images = useMemo(() => {
+    return [...allImages].sort(() => 0.5 - Math.random()).slice(0, 6);
+  }, []);
 
   return (
     <section id="gallery" className="section-fade py-24 md:py-32">
@@ -42,7 +58,7 @@ const GallerySection = () => {
           </h2>
         </motion.div>
 
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-12">
           {images.map((img, i) => (
             <motion.button
               key={i}
@@ -65,6 +81,21 @@ const GallerySection = () => {
             </motion.button>
           ))}
         </div>
+
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={inView ? { opacity: 1, y: 0 } : {}}
+          transition={{ duration: 0.6, delay: 0.6 }}
+          className="text-center"
+        >
+          <Link
+            to="/gallery"
+            className="inline-flex items-center gap-2 bg-primary/10 text-primary border border-primary/20 font-body font-semibold text-sm px-8 py-3.5 tracking-wider uppercase hover:bg-primary hover:text-primary-foreground transition-all group"
+          >
+            View Full Portfolio
+            <ExternalLink size={16} className="group-hover:translate-x-1 transition-transform" />
+          </Link>
+        </motion.div>
       </div>
 
       {/* Lightbox */}

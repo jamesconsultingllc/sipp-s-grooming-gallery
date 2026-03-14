@@ -1,5 +1,6 @@
 import { motion, useInView } from "framer-motion";
 import { useRef } from "react";
+import { Link } from "react-router-dom";
 import apronImage from "@/assets/sipp-apron.jpg";
 
 const AboutSection = () => {
@@ -39,22 +40,23 @@ const AboutSection = () => {
             </h2>
             <div className="space-y-4 font-body text-secondary-foreground leading-relaxed">
               <p>
-                Frederick Johnson — known worldwide as <strong className="text-foreground">Sipp The Surgeon</strong> — 
-                is a Dallas–Fort Worth celebrity barber with over 20 years of experience. The nickname wasn't 
-                self-appointed; clients coined it after witnessing the surgical precision of every cut.
+                Frederick Johnson — known legally and professionally as <strong className="text-foreground">Sipp The Surgeon</strong> — 
+                is a Dallas–Fort Worth cultural icon with over 20 years of mastery.
               </p>
               <p>
-                As the owner of <strong className="text-foreground">The Art of Barbering</strong> in Grand Prairie, Texas, 
-                Sipp serves as the official barber for the <strong className="text-foreground">Dallas Cowboys</strong>, 
-                <strong className="text-foreground"> Dallas Mavericks</strong>, and <strong className="text-foreground">K104 Radio</strong>. 
-                His VIP clientele includes <strong className="text-foreground">Bishop T.D. Jakes</strong>.
+                As the owner of <strong className="text-foreground">The Art of Barbering</strong> and official barber for the 
+                <strong className="text-foreground"> Dallas Cowboys</strong>, he has redefined luxury grooming with his surgical 
+                precision and the signature "Sipp Fade Worth the Wait."
               </p>
-              <p>
-                Featured on <strong className="text-foreground">Cedric's Barber Battle</strong> (The CW) and 
-                NBC 5 Dallas-Fort Worth, Sipp has won first place in hair battles across Texas, Arkansas, Oklahoma, 
-                Georgia, Louisiana, and Mississippi. His signature "Sipp Fade Worth the Wait" has become 
-                legendary in the industry.
-              </p>
+              <div className="pt-4">
+                <Link 
+                  to="/profile" 
+                  className="inline-flex items-center gap-2 text-primary font-body text-sm font-semibold tracking-widest uppercase group"
+                >
+                  Read Full Biography
+                  <span className="group-hover:translate-x-1 transition-transform">→</span>
+                </Link>
+              </div>
             </div>
           </motion.div>
         </div>

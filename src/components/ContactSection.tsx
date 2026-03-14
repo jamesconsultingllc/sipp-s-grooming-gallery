@@ -51,13 +51,13 @@ const ContactSection = () => {
                 <Clock className="w-5 h-5 text-primary mt-0.5 shrink-0" />
                 <div>
                   <p className="font-body text-foreground">Open 24/7</p>
-                  <p className="font-body text-sm text-muted-foreground">Walk-ins welcome · Appointments via Booksy</p>
+                  <p className="font-body text-sm text-muted-foreground">Walk-ins welcome</p>
                 </div>
               </div>
               <div className="flex items-start gap-4">
                 <Phone className="w-5 h-5 text-primary mt-0.5 shrink-0" />
-                <a href="tel:9726069960" className="font-body text-foreground hover:text-primary transition-colors">
-                  (972) 606-9960
+                <a href="tel:8175047313" className="font-body text-foreground hover:text-primary transition-colors">
+                  (817) 504-7313
                 </a>
               </div>
               <div className="flex items-start gap-4">
@@ -89,16 +89,8 @@ const ContactSection = () => {
             </p>
             <div className="space-y-3">
               <a
-                href="https://booksy.com"
-                target="_blank"
-                rel="noopener noreferrer"
+                href="tel:8175047313"
                 className="block bg-gold-gradient text-primary-foreground font-body font-semibold text-sm px-8 py-3.5 tracking-wider uppercase text-center hover:opacity-90 transition-opacity"
-              >
-                Book on Booksy
-              </a>
-              <a
-                href="tel:9726069960"
-                className="block border border-primary text-primary font-body font-semibold text-sm px-8 py-3.5 tracking-wider uppercase text-center hover:bg-primary hover:text-primary-foreground transition-colors"
               >
                 Call to Book
               </a>

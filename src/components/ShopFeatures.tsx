@@ -5,17 +5,17 @@ const features = [
   {
     title: "Vintage Chair Collection",
     description:
-      "Over 20 exotic barber chairs, some dating back to the early 1900s, meticulously restored and upholstered with Caiman crocodile and full quill ostrich leather.",
+      "Over 20 exotic barber chairs, some dating back to the early 1900s, restored and upholstered with premium Caiman crocodile and full quill ostrich leather.",
   },
   {
-    title: "Competition Champion",
+    title: "24/7 Precision Service",
     description:
-      "First-place wins in hair battles across Texas, Arkansas, Oklahoma, Georgia, Louisiana, and Mississippi. Presented the first-ever Hair Battle at MegaFest Dallas in 2015.",
+      "The shop operates around the clock, offering unparalleled convenience for a diverse clientele of local residents, athletes, and celebrities.",
   },
   {
-    title: "As Seen On TV",
+    title: "Heritage & Innovation",
     description:
-      'Featured on Cedric\'s Barber Battle (The CW, 2015) and NBC 5 Dallas-Fort Worth. Known nationally for precision fades and innovative grooming techniques.',
+      'Sipp\'s expertise extends to barber chair restoration, blending traditional craftsmanship with high-end modern design and luxury finishes.',
   },
 ];
 

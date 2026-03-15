@@ -39,6 +39,11 @@
     --gold-glow: 40 80% 55%;
     --gold-dim: 40 40% 30%;
 
+    --barber-red: 0 72% 45%;
+    --barber-red-glow: 0 80% 55%;
+    --barber-blue: 215 60% 40%;
+    --barber-blue-glow: 215 70% 55%;
+
     --sidebar-background: 0 0% 7%;
     --sidebar-foreground: 40 20% 92%;
     --sidebar-primary: 40 72% 50%;

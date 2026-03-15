@@ -47,7 +47,7 @@ const ShopFeatures = () => {
               initial={{ opacity: 0, y: 30 }}
               animate={inView ? { opacity: 1, y: 0 } : {}}
               transition={{ duration: 0.5, delay: i * 0.15 }}
-              className="relative pl-6 border-l-2 border-primary/40 hover:border-primary transition-colors duration-500"
+              className="relative pl-6 border-l-2 border-barber-red/40 hover:border-barber-red transition-colors duration-500"
             >
               <h3 className="font-display text-lg font-semibold text-foreground mb-3">
                 {feature.title}

@@ -39,6 +39,11 @@
     --gold-glow: 40 80% 55%;
     --gold-dim: 40 40% 30%;
 
+    --barber-red: 0 72% 45%;
+    --barber-red-glow: 0 80% 55%;
+    --barber-blue: 215 60% 40%;
+    --barber-blue-glow: 215 70% 55%;
+
     --sidebar-background: 0 0% 7%;
     --sidebar-foreground: 40 20% 92%;
     --sidebar-primary: 40 72% 50%;
@@ -96,5 +101,19 @@
 
   .section-fade {
     background: linear-gradient(180deg, hsl(0 0% 5%) 0%, hsl(0 0% 8%) 50%, hsl(0 0% 5%) 100%);
+  }
+
+  .barber-stripe {
+    background: repeating-linear-gradient(
+      -45deg,
+      hsl(0 72% 45%) 0px,
+      hsl(0 72% 45%) 8px,
+      hsl(0 0% 95%) 8px,
+      hsl(0 0% 95%) 16px,
+      hsl(215 60% 40%) 16px,
+      hsl(215 60% 40%) 24px,
+      hsl(0 0% 95%) 24px,
+      hsl(0 0% 95%) 32px
+    );
   }
 }

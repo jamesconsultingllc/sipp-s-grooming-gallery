@@ -56,6 +56,14 @@ export default {
           glow: "hsl(var(--gold-glow))",
           dim: "hsl(var(--gold-dim))",
         },
+        "barber-red": {
+          DEFAULT: "hsl(var(--barber-red))",
+          glow: "hsl(var(--barber-red-glow))",
+        },
+        "barber-blue": {
+          DEFAULT: "hsl(var(--barber-blue))",
+          glow: "hsl(var(--barber-blue-glow))",
+        },
         sidebar: {
           DEFAULT: "hsl(var(--sidebar-background))",
           foreground: "hsl(var(--sidebar-foreground))",

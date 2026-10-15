@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import { Menu, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useLocation } from "react-router-dom";
-import sippLogo from "@/assets/sipp-logo.jpg";
 
 const navLinks = [
   { label: "Home", href: "/" },
@@ -15,12 +14,14 @@ const Navbar = () => {
   const location = useLocation();
 
   useEffect(() => {
+    // If we're on the home page and have a hash, scroll to it on initial load/navigation
     if (location.pathname === "/" && location.hash) {
       const id = location.hash.substring(1);
       const element = document.getElementById(id);
       if (element) {
+        // Wait for components to mount/render
         setTimeout(() => {
-          const yOffset = -80;
+          const yOffset = -80; // Offset for fixed navbar
           const y = element.getBoundingClientRect().top + window.pageYOffset + yOffset;
           window.scrollTo({ top: y, behavior: "smooth" });
         }, 200);
@@ -30,11 +31,13 @@ const Navbar = () => {
 
   const handleNavClick = (href: string) => {
     setOpen(false);
+    
+    // If it's an anchor on the current page (Home), scroll smoothly
     if (href.startsWith("/#") && location.pathname === "/") {
       const id = href.substring(2);
       const element = document.getElementById(id);
       if (element) {
-        const yOffset = -80;
+        const yOffset = -80; // Offset for fixed navbar
         const y = element.getBoundingClientRect().top + window.pageYOffset + yOffset;
         window.scrollTo({ top: y, behavior: "smooth" });
       }
@@ -42,51 +45,47 @@ const Navbar = () => {
   };
 
   return (
-    <nav className="fixed top-0 left-0 right-0 z-50">
-      {/* Thin barber stripe accent at very top */}
-      <div className="barber-stripe h-1" />
-      <div className="bg-background/80 backdrop-blur-md border-b border-border">
-        <div className="container mx-auto flex items-center justify-between py-3 px-6">
-          <Link
-            to="/"
-            onClick={() => handleNavClick("/")}
-            className="flex items-center gap-3"
-          >
-            <img src={sippLogo} alt="Sipp The Surgeon logo" className="h-12 w-auto" />
-          </Link>
+    <nav className="fixed top-0 left-0 right-0 z-50 bg-background/80 backdrop-blur-md border-b border-border">
+      <div className="container mx-auto flex items-center justify-between py-4 px-6">
+        <Link 
+          to="/" 
+          onClick={() => handleNavClick("/")}
+          className="font-display text-2xl font-bold text-gold-gradient tracking-wide"
+        >
+          SIPP THE SURGEON
+        </Link>
 
-          {/* Desktop */}
-          <ul className="hidden md:flex items-center gap-8">
-            {navLinks.map((link) => (
-              <li key={link.href}>
-                <Link
-                  to={link.href}
-                  onClick={() => handleNavClick(link.href)}
-                  className="text-sm font-body font-medium tracking-widest uppercase text-muted-foreground hover:text-primary transition-colors duration-300"
-                >
-                  {link.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
+        {/* Desktop */}
+        <ul className="hidden md:flex items-center gap-8">
+          {navLinks.map((link) => (
+            <li key={link.href}>
+              <Link
+                to={link.href}
+                onClick={() => handleNavClick(link.href)}
+                className="text-sm font-body font-medium tracking-widest uppercase text-muted-foreground hover:text-primary transition-colors duration-300"
+              >
+                {link.label}
+              </Link>
+            </li>
+          ))}
+        </ul>
 
-          <Link
-            to="/#contact"
-            onClick={() => handleNavClick("/#contact")}
-            className="hidden md:inline-block bg-gold-gradient text-primary-foreground font-body font-semibold text-sm px-6 py-2.5 tracking-wider uppercase hover:opacity-90 transition-opacity"
-          >
-            Book Now
-          </Link>
+        <Link
+          to="/#contact"
+          onClick={() => handleNavClick("/#contact")}
+          className="hidden md:inline-block bg-gold-gradient text-primary-foreground font-body font-semibold text-sm px-6 py-2.5 tracking-wider uppercase hover:opacity-90 transition-opacity"
+        >
+          Book Now
+        </Link>
 
-          {/* Mobile toggle */}
-          <button
-            onClick={() => setOpen(!open)}
-            className="md:hidden text-foreground"
-            aria-label="Toggle menu"
-          >
-            {open ? <X size={24} /> : <Menu size={24} />}
-          </button>
-        </div>
+        {/* Mobile toggle */}
+        <button
+          onClick={() => setOpen(!open)}
+          className="md:hidden text-foreground"
+          aria-label="Toggle menu"
+        >
+          {open ? <X size={24} /> : <Menu size={24} />}
+        </button>
       </div>
 
       {/* Mobile menu */}

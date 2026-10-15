@@ -31,10 +31,8 @@ const CredentialsSection = () => {
               initial={{ opacity: 0, y: 20 }}
               animate={inView ? { opacity: 1, y: 0 } : {}}
               transition={{ duration: 0.5, delay: i * 0.1 }}
-              className="relative text-center p-6 border border-border bg-card overflow-hidden"
+              className="text-center p-6 border border-border bg-card"
             >
-              {/* Subtle barber stripe accent on left edge */}
-              <div className="absolute left-0 top-0 bottom-0 w-1 barber-stripe" />
               <stat.icon className="w-6 h-6 text-primary mx-auto mb-3" />
               <p className="font-display text-3xl font-bold text-gold-gradient mb-1">{stat.value}</p>
               <p className="font-body text-xs text-muted-foreground tracking-wider uppercase">{stat.label}</p>

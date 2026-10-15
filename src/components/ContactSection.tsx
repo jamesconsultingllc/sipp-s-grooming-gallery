@@ -63,12 +63,12 @@ const ContactSection = () => {
               <div className="flex items-start gap-4">
                 <Instagram className="w-5 h-5 text-primary mt-0.5 shrink-0" />
                 <a
-                  href="https://instagram.com/sippthesurgeon"
+                  href="https://www.instagram.com/therealsippthesurgeon"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-body text-foreground hover:text-primary transition-colors"
                 >
-                  @sippthesurgeon
+                  @therealsippthesurgeon
                 </a>
               </div>
             </div>

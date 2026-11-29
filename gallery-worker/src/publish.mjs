@@ -36,7 +36,23 @@ function gitBlobSha(content) {
   return createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
 }
 
-export async function commitImages(files, { repository, branch, token }, fetcher = fetch) {
+const encodeBranch = (branch) => branch.split("/").map(encodeURIComponent).join("/");
+
+/** Chooses the branch for an upload folder; preview uploads can never target the production branch. */
+export function publishConfig(environment, env = process.env) {
+  const repository = env.GALLERY_GITHUB_REPOSITORY;
+  const token = env.GALLERY_GITHUB_TOKEN;
+  const productionBranch = env.GALLERY_GITHUB_BRANCH;
+  if (environment === "production") return { repository, token, branch: productionBranch };
+  if (environment !== "preview") throw new Error(`Unknown gallery upload folder: ${environment}`);
+  const branch = env.GALLERY_PREVIEW_BRANCH || "gallery-preview-uploads";
+  if (!productionBranch || branch === productionBranch) {
+    throw new Error("GALLERY_PREVIEW_BRANCH must differ from GALLERY_GITHUB_BRANCH, so test uploads never reach the live site.");
+  }
+  return { repository, token, branch, createFrom: productionBranch, label: "preview " };
+}
+
+export async function commitImages(files, { repository, branch, token, createFrom, label = "" }, fetcher = fetch) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "") || !branch || !token) {
     throw new Error("Configure GALLERY_GITHUB_REPOSITORY, GALLERY_GITHUB_BRANCH, and GALLERY_GITHUB_TOKEN.");
   }
@@ -66,7 +82,20 @@ export async function commitImages(files, { repository, branch, token }, fetcher
     entries.push({ path: file.path, mode: "100644", type: "blob", sha: blob.sha });
   }
   for (let attempt = 0; attempt < 5; attempt++) {
-    const ref = await request(`/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`);
+    let ref;
+    try {
+      ref = await request(`/git/ref/heads/${encodeBranch(branch)}`);
+    } catch (error) {
+      if (error.status !== 404 || !createFrom) throw error;
+      // The preview branch is created from the production branch on first use.
+      const base = await request(`/git/ref/heads/${encodeBranch(createFrom)}`);
+      try {
+        await request("/git/refs", "POST", { ref: `refs/heads/${branch}`, sha: base.object.sha });
+      } catch (createError) {
+        if (createError.status !== 422) throw createError; // 422: another upload created it first
+      }
+      continue;
+    }
     const head = await request(`/git/commits/${ref.object.sha}`);
     const tree = await request(`/git/trees/${head.tree.sha}?recursive=1`);
     if (tree.truncated) throw new Error("Repository tree is too large to verify gallery publication.");
@@ -80,12 +109,12 @@ export async function commitImages(files, { repository, branch, token }, fetcher
     }
     const nextTree = await request("/git/trees", "POST", { base_tree: head.tree.sha, tree: entries });
     const commit = await request("/git/commits", "POST", {
-      message: `Add gallery photo ${files[0].path.split("/").at(-1)}`,
+      message: `Add ${label}gallery photo ${files[0].path.split("/").at(-1)}`,
       tree: nextTree.sha,
       parents: [ref.object.sha],
     });
     try {
-      await request(`/git/refs/heads/${branch.split("/").map(encodeURIComponent).join("/")}`, "PATCH", {
+      await request(`/git/refs/heads/${encodeBranch(branch)}`, "PATCH", {
         sha: commit.sha, force: false,
       });
       return commit.sha;
@@ -109,9 +138,10 @@ export async function publishBlob(blob, config, context, commit = commitImages) 
   }
   if (!properties.contentLength || properties.contentLength > maxBytes) throw new Error("Invalid gallery blob size.");
   const buffer = await blob.downloadToBuffer(0, undefined, { conditions: { ifMatch: properties.etag } });
-  const files = await prepareImage(blob.name, buffer, properties.metadata);
+  // Blob names are "<folder>/<uuid>.<ext>"; the repository file uses only the final segment.
+  const files = await prepareImage(blob.name.split("/").at(-1), buffer, properties.metadata);
   const sha = await commit(files, config);
-  context.log(`Published gallery image ${blob.name} in commit ${sha}.`);
+  context.log(`Published gallery image ${blob.name} to ${config.branch} in commit ${sha}.`);
   const deletion = await blob.deleteIfExists({ conditions: { ifMatch: properties.etag } });
   if (!deletion.succeeded) context.log(`Gallery blob ${blob.name} was already removed after publication.`);
 }

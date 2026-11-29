@@ -1,11 +1,27 @@
 import { app } from "@azure/functions";
 import { BlobServiceClient, BlobSASPermissions, SASProtocol } from "@azure/storage-blob";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 // Keep in sync with src/lib/gallery-uploads.ts and gallery-worker/src/publish.mjs.
 const categoryPattern = /^[A-Za-z0-9](?:[A-Za-z0-9 &'-]{0,28}[A-Za-z0-9])?$/;
+
+/**
+ * The deploy workflow writes api/environment.json, marking only builds of main as production.
+ * App settings can't be used for this because Static Web Apps copies production settings into
+ * preview environments, so anything else (including a missing file) is treated as a preview.
+ */
+export function deploymentEnvironment(read = () => readFileSync(new URL("../environment.json", import.meta.url), "utf8")) {
+  try {
+    return JSON.parse(read()).environment === "production" ? "production" : "preview";
+  } catch {
+    return "preview";
+  }
+}
+
+const environment = deploymentEnvironment();
 
 export function normalizeCategory(value) {
   if (typeof value !== "string") return null;
@@ -50,7 +66,8 @@ export async function galleryUpload(request, context) {
   try {
     const connection = process.env.GALLERY_STORAGE_CONNECTION_STRING;
     if (!connection) throw new Error("GALLERY_STORAGE_CONNECTION_STRING is not configured.");
-    const blobName = `${randomUUID()}.${details.extension}`;
+    // The folder is chosen here, not by the browser; the SAS only covers this exact blob.
+    const blobName = `${environment}/${randomUUID()}.${details.extension}`;
     const blob = BlobServiceClient.fromConnectionString(connection)
       .getContainerClient("gallery-uploads").getBlockBlobClient(blobName);
     const uploadUrl = await blob.generateSasUrl({
@@ -62,7 +79,7 @@ export async function galleryUpload(request, context) {
     return {
       status: 200,
       headers: { "Cache-Control": "no-store" },
-      jsonBody: { uploadUrl, blobName, alt: details.alt, category: details.category },
+      jsonBody: { uploadUrl, blobName, alt: details.alt, category: details.category, environment },
     };
   } catch (error) {
     context.error("Unable to issue gallery upload URL.", error);

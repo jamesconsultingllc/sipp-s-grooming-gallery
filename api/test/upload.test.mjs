@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { galleryUpload, isAdmin, validateUpload, MAX_IMAGE_BYTES } from "../src/upload.mjs";
+import { deploymentEnvironment, galleryUpload, isAdmin, validateUpload, MAX_IMAGE_BYTES } from "../src/upload.mjs";
 
 const valid = { contentType: "image/jpeg", size: 100, alt: " Skin fade ", category: "Fades" };
 
@@ -42,10 +42,19 @@ test("administrator upload ticket is create-only, short-lived, and not cached", 
     assert.equal(url.searchParams.get("sp"), "c");
     assert.equal(url.searchParams.get("spr"), "https");
     assert.ok(Date.parse(url.searchParams.get("se")) - Date.now() <= 5 * 60_000);
-    assert.match(url.pathname, /^\/gallery-uploads\/[0-9a-f-]+\.jpg$/);
+    assert.match(url.pathname, /^\/gallery-uploads\/preview\/[0-9a-f-]+\.jpg$/);
+    assert.equal(response.jsonBody.environment, "preview");
     assert.equal(response.jsonBody.alt, "Skin fade");
   } finally {
     if (original === undefined) delete process.env.GALLERY_STORAGE_CONNECTION_STRING;
     else process.env.GALLERY_STORAGE_CONNECTION_STRING = original;
   }
+});
+
+test("only an explicit production marker publishes to the live folder", () => {
+  assert.equal(deploymentEnvironment(() => '{"environment":"production"}'), "production");
+  for (const content of ['{"environment":"preview"}', '{"environment":"Production"}', "{}", "not json"]) {
+    assert.equal(deploymentEnvironment(() => content), "preview");
+  }
+  assert.equal(deploymentEnvironment(() => { throw new Error("ENOENT"); }), "preview");
 });

@@ -23,3 +23,6 @@ local.settings.json
 *.njsproj
 *.sln
 *.sw?
+
+# Written by the deploy workflow
+api/environment.json

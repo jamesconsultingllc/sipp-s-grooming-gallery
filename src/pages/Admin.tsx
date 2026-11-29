@@ -83,6 +83,11 @@ const Admin = () => {
       <div className="mx-auto max-w-xl space-y-8">
         <Link to="/" className="text-primary">Back to home</Link>
         <h1 className="font-display text-4xl font-bold">Gallery Admin</h1>
+        {import.meta.env.VITE_GALLERY_ENVIRONMENT !== "production" && (
+          <p role="note" className="rounded-md border border-primary/40 p-4 text-sm">
+            Preview site: photos uploaded here are published to a test branch, not the live gallery.
+          </p>
+        )}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {access === "loading" && <p role="status">Checking administrator access...</p>}
         {access === "denied" && (

@@ -33,6 +33,38 @@ The upload flow is:
    repository deployment workflow rebuilds the site; both gallery views automatically
    include the new image. Upload confirmation means stored, not yet publicly deployed.
 
+### Production and preview uploads
+
+One storage account and one worker serve every environment. The API puts each upload
+under `production/` or `preview/` in the container; the browser can't choose, because the
+upload link only covers that one blob.
+
+- **Production** (pushes to `main`): `production/` uploads are committed to
+  `GALLERY_GITHUB_BRANCH` (`main`) and appear on the live site.
+- **Previews and pull requests**: `preview/` uploads are committed to
+  `GALLERY_PREVIEW_BRANCH` (default `gallery-preview-uploads`), which the worker creates from
+  `main` on first use. Never merge that branch; delete it to discard test photos.
+
+The deploy workflow writes `api/environment.json` and only marks pushes to `main` as
+production. App settings can't decide this, because Static Web Apps copies production
+settings into every preview. The admin page shows a notice on preview sites.
+
+Each preview's address is added to the storage CORS rules on deploy and removed when its
+pull request closes, using `jamesconsultingllc/manage-storage-cors-action`. A merged
+feature branch's preview environment is also deleted. This needs:
+
+| GitHub setting | Type | Value |
+| --- | --- | --- |
+| `GALLERY_STORAGE_ACCOUNT` | variable | Storage account name |
+| `AZURE_STATIC_WEB_APP_NAME` | variable | Static Web App resource name |
+| `AZURE_RESOURCE_GROUP` | variable | Its resource group |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | secrets | Entra app registration used for OIDC |
+
+The app registration needs federated credentials for the `production` and `preview`
+GitHub environments of this repository, and permission to manage the Static Web App and
+list the storage account keys (for example Contributor on the resource group). Without
+these settings, previews still deploy but uploads from them fail at CORS.
+
 ### Azure setup (required before uploads work)
 
 The source code does not provision cloud resources or secrets. The existing Static Web
@@ -41,8 +73,8 @@ Static Web Apps functions support HTTP triggers only.
 
 1. Create a general-purpose v2 Azure Storage account and a **private** container named
    `gallery-uploads`. Allow browser access to its Blob endpoint through the storage
-   firewall. Under Blob service CORS, allow only the deployed site's exact HTTPS origin
-   (add preview origins explicitly if needed), methods `PUT, OPTIONS`, allowed headers
+   firewall. Under Blob service CORS, allow the live site's exact HTTPS origin
+   (the workflow adds and removes preview origins), methods `PUT, OPTIONS`, allowed headers
    `content-type,x-ms-blob-type,x-ms-meta-alt,x-ms-meta-category`, exposed headers
    `etag,x-ms-request-id`, and max age `300`. Do not use a wildcard origin.
 2. Add `GALLERY_STORAGE_CONNECTION_STRING` as a Static Web Apps application setting.
@@ -72,13 +104,13 @@ Static Web Apps functions support HTTP triggers only.
    | `GALLERY_STORAGE_CONNECTION_STRING` | Same gallery storage connection string |
    | `GALLERY_GITHUB_REPOSITORY` | `jamesconsultingllc/sipp-s-grooming-gallery` |
    | `GALLERY_GITHUB_BRANCH` | `main` (or an explicitly chosen deployment branch) |
+   | `GALLERY_PREVIEW_BRANCH` | Optional; branch for preview uploads (default `gallery-preview-uploads`, must differ) |
    | `GALLERY_GITHUB_TOKEN` | Fine-grained PAT limited to this repository with Contents read/write |
 
    Store secrets in Azure application settings or Key Vault references. Use a dedicated
    publishing identity, rotate its token, and ensure branch protection permits that
-   identity's direct commits. Only `main` and `feature/*` are built by the current
-   deployment workflow. Do not point a preview uploader at `main` unless production
-   publication is intended.
+   identity's direct commits. The worker refuses to use the production branch for
+   preview uploads.
 5. From a Linux environment with Node.js 22, Azure Functions Core Tools v4, and Azure
    login configured, deploy the worker separately:
 

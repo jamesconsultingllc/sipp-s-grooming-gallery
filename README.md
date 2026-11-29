@@ -1,5 +1,115 @@
 # Welcome to your Lovable project
 
+## Gallery administration
+
+Visit `/admin` on the deployed Azure Static Web App to upload gallery photos. Access is
+restricted to the `gallery-admin` role; being signed in alone does not grant access.
+Select multiple JPEG, PNG, and WebP images up to 10 MB each, add a description and
+category for each, and upload them in one action. Up to three transfers run concurrently;
+each photo has its own progress/error state. Retrying a batch skips successful uploads.
+
+### Categories
+
+Each photo is assigned an existing category or a new one via **New category...**. There
+are no category folders: every image's category is stored in its JSON sidecar
+(`src/images/<id>.jpg.json`), and the gallery's filter buttons are built from the default
+categories (Fades, Beards, Shop, Sipp, Design) plus any category used by an uploaded photo,
+sorted alphabetically. A new category appears after its first photo is published.
+
+Category names are 1-30 characters of letters, numbers, spaces, `&`, `'` or `-`, starting
+and ending with a letter or number. Extra spaces are collapsed, and a name matching an
+existing category apart from capitalization (for example `beards`) reuses the existing
+category. To rename or merge categories, edit the `category` value in the sidecar files.
+
+The upload flow is:
+
+1. The managed Static Web Apps API (`api/`) verifies the administrator role and issues a
+   five-minute, HTTPS-only, create-only SAS for one uniquely named blob.
+2. The browser uploads directly to the private `gallery-uploads` container.
+3. A **separately deployed** Azure Function (`gallery-worker/`) detects the blob, validates
+   and re-encodes it (stripping EXIF/location data), and atomically commits the image and
+   a JSON description/category sidecar into `src/images` using the GitHub Git Data API.
+4. Only after GitHub publication succeeds does the worker delete the blob. The existing
+   repository deployment workflow rebuilds the site; both gallery views automatically
+   include the new image. Upload confirmation means stored, not yet publicly deployed.
+
+### Azure setup (required before uploads work)
+
+The source code does not provision cloud resources or secrets. The existing Static Web
+Apps workflow already deploys `api/`; the blob worker cannot run there because managed
+Static Web Apps functions support HTTP triggers only.
+
+1. Create a general-purpose v2 Azure Storage account and a **private** container named
+   `gallery-uploads`. Allow browser access to its Blob endpoint through the storage
+   firewall. Under Blob service CORS, allow only the deployed site's exact HTTPS origin
+   (add preview origins explicitly if needed), methods `PUT, OPTIONS`, allowed headers
+   `content-type,x-ms-blob-type,x-ms-meta-alt,x-ms-meta-category`, exposed headers
+   `etag,x-ms-request-id`, and max age `300`. Do not use a wildcard origin.
+2. Add `GALLERY_STORAGE_CONNECTION_STRING` as a Static Web Apps application setting.
+   This must be a key-based HTTPS connection string for SAS signing. Never put it in
+   `VITE_*` variables, frontend code, or source control. The API must stay behind the
+   **managed Static Web Apps proxy**: do not deploy it as a publicly accessible standalone
+   function, since its identity header is trusted only through that proxy.
+3. In the Static Web App's **Role management**, invite the owner's Microsoft Entra ID
+   account with role `gallery-admin`. Redeem the invitation and sign in at `/admin`.
+   Sign-in uses the built-in `/.auth/login/aad` provider.
+4. Create a separate Azure Functions v4 app using Node.js 22 on a plan supporting
+   polling Blob triggers (for example classic Consumption or Premium, **not Flex
+   Consumption**). Configure its host storage setting `AzureWebJobsStorage`, plus:
+
+   | Worker application setting | Value |
+   | --- | --- |
+   | `FUNCTIONS_WORKER_RUNTIME` | `node` |
+   | `GALLERY_STORAGE_CONNECTION_STRING` | Same gallery storage connection string |
+   | `GALLERY_GITHUB_REPOSITORY` | `jamesconsultingllc/sipp-s-grooming-gallery` |
+   | `GALLERY_GITHUB_BRANCH` | `main` (or an explicitly chosen deployment branch) |
+   | `GALLERY_GITHUB_TOKEN` | Fine-grained PAT limited to this repository with Contents read/write |
+
+   Store secrets in Azure application settings or Key Vault references. Use a dedicated
+   publishing identity, rotate its token, and ensure branch protection permits that
+   identity's direct commits. Only `main` and `feature/*` are built by the current
+   deployment workflow. Do not point a preview uploader at `main` unless production
+   publication is intended.
+5. From a Linux environment with Node.js 22, Azure Functions Core Tools v4, and Azure
+   login configured, deploy the worker separately:
+
+   ```sh
+   cd gallery-worker
+   npm ci
+   func azure functionapp publish <YOUR-GALLERY-FUNCTION-APP-NAME>
+   ```
+
+   Publish from this folder, not the repository root. For remote builds enable Azure's
+   dependency build so `sharp` is installed for the target Linux runtime; do not ship
+   native dependencies installed on a different operating system.
+
+The worker uses a polling Blob trigger; publication can take several minutes on a
+Consumption plan, plus the site build/deployment time. Concurrent commits are retried
+without force-pushing. Duplicate invocations do not create duplicate image commits.
+Processing failures are logged, retain the blob, and use Azure Functions' built-in
+retries. Monitor Application Insights and the `webjobs-blobtrigger-poison` queue;
+after fixing a publication failure, re-upload the retained image through `/admin` or
+re-drive its poison message. Invalid files, animation, mismatched file formats, and
+images exceeding 40 million pixels are rejected by the worker even if the browser
+accepts them. They remain private and require operator cleanup. A successful repository
+commit followed by a failed website deployment also requires operator attention.
+
+### Local checks
+
+```sh
+npm ci
+npm test
+npm run build
+npm ci --prefix api
+npm --prefix api test
+npm ci --prefix gallery-worker
+npm --prefix gallery-worker test
+```
+
+Plain Vite does not emulate Azure authentication or `/api`. Use the deployed site or
+the Static Web Apps CLI emulator for manual admin testing. Do not add an authentication
+bypass for local development. Keep any Functions `local.settings.json` untracked.
+
 ## Project info
 
 **URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID

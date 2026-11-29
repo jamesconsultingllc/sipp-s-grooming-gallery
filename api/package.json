@@ -1,0 +1,12 @@
+{
+  "name": "gallery-upload-api",
+  "private": true,
+  "type": "module",
+  "main": "src/*.mjs",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "dependencies": {
+    "@azure/functions": "^4.7.0",
+    "@azure/storage-blob": "^12.27.0"
+  }
+}

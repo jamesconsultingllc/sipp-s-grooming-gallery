@@ -4,6 +4,7 @@ import { X, ArrowLeft, Camera } from "lucide-react";
 import { Link } from "react-router-dom";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import { galleryCategories, uploadedGalleryImages } from "@/lib/gallery-uploads";
 
 // Using renamed high-quality assets
 import shopMain from "@/assets/shop-main.jpg";
@@ -31,6 +32,7 @@ import design1 from "@/assets/design-1.jpg";
 import design2 from "@/assets/design-2.jpg";
 
 const galleryImages = [
+  ...uploadedGalleryImages,
   { src: fade1, alt: "Precision skin fade", category: "Fades" },
   { src: fade2, alt: "High taper fade", category: "Fades" },
   { src: beard1, alt: "Clean beard shaping", category: "Beards" },
@@ -56,7 +58,7 @@ const galleryImages = [
   { src: design2, alt: "Creative freestyle design", category: "Design" },
 ];
 
-const categories = ["All", "Fades", "Beards", "Shop", "Sipp", "Design"];
+const categories = ["All", ...galleryCategories];
 
 const Gallery = () => {
   const [filter, setFilter] = useState("All");

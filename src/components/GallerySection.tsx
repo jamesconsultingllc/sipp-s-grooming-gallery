@@ -4,6 +4,7 @@ import { useInView } from "framer-motion";
 import { useRef } from "react";
 import { X, ExternalLink } from "lucide-react";
 import { Link } from "react-router-dom";
+import { uploadedGalleryImages } from "@/lib/gallery-uploads";
 
 import fade1 from "@/assets/fade-1.jpg";
 import fade2 from "@/assets/fade-2.jpg";
@@ -18,6 +19,7 @@ import shopMain from "@/assets/shop-main.jpg";
 import sippAction1 from "@/assets/sipp-action-1.jpg";
 
 const allImages = [
+  ...uploadedGalleryImages,
   { src: fade1, alt: "Precision skin fade" },
   { src: fade2, alt: "High taper fade" },
   { src: fade3, alt: "Drop fade" },

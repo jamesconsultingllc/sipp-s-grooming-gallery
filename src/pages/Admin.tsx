@@ -4,6 +4,7 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import PublishedPhotos from "@/components/admin/PublishedPhotos";
 import {
   galleryCategories, isValidGalleryCategory, maxCategoryLength, mergeGalleryCategories,
   normalizeGalleryCategory, uploadGalleryBatch, type GalleryUploadItem,
@@ -160,6 +161,7 @@ const Admin = () => {
                 {!busy && items.some((item) => item.status === "failed") && " Fix the errors and upload again to retry only unsuccessful photos."}
               </p>
             )}
+            <PublishedPhotos />
             <a href="/.auth/logout?post_logout_redirect_uri=/" className="inline-block text-primary underline">Sign out</a>
           </>
         )}

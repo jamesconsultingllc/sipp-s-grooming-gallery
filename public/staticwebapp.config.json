@@ -3,7 +3,8 @@
   "routes": [
     { "route": "/admin", "allowedRoles": ["gallery_admin"] },
     { "route": "/admin/*", "allowedRoles": ["gallery_admin"] },
-    { "route": "/api/gallery-upload", "allowedRoles": ["gallery_admin"] }
+    { "route": "/api/gallery-upload", "allowedRoles": ["gallery_admin"] },
+    { "route": "/api/gallery-delete", "allowedRoles": ["gallery_admin"] }
   ],
   "navigationFallback": {
     "rewrite": "/index.html",

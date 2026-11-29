@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
-import { deploymentEnvironment, galleryUpload, isAdmin, readUploadHeaders, MAX_IMAGE_BYTES } from "../src/upload.mjs";
+import { deploymentEnvironment, galleryDelete, galleryUpload, isAdmin, readUploadHeaders, MAX_IMAGE_BYTES } from "../src/upload.mjs";
 
 const admin = Buffer.from(JSON.stringify({ userRoles: ["gallery_admin"] })).toString("base64");
 const env = { GALLERY_GITHUB_REPOSITORY: "owner/repo", GALLERY_GITHUB_TOKEN: "token", GALLERY_GITHUB_BRANCH: "main" };
@@ -117,4 +117,70 @@ test("only an explicit production marker publishes to the live branch", () => {
     assert.equal(deploymentEnvironment(() => content), "preview");
   }
   assert.equal(deploymentEnvironment(() => { throw new Error("ENOENT"); }), "preview");
+});
+
+const photoId = "f622fa81-1635-4a5f-8c27-7de8c208ef88.jpg";
+const deleteRequest = (body, principal = admin) => ({
+  headers: new Headers(principal ? { "x-ms-client-principal": principal } : {}),
+  json: async () => body,
+});
+
+/** Fake GitHub API holding one uploaded photo and its sidecar on every branch. */
+function githubWithPhoto(files = [`src/images/${photoId}`, `src/images/${photoId}.json`]) {
+  const fake = github();
+  const base = fake.fetcher;
+  fake.trees = [];
+  fake.fetcher = async (url, options) => {
+    const path = new URL(url).pathname.replace("/repos/owner/repo", "");
+    if (path === "/git/trees/tree") {
+      return Response.json({ tree: [{ path: "src", type: "tree", sha: "d" }, ...files.map((file) => ({ path: file, type: "blob", sha: "x" }))] });
+    }
+    if (path === "/git/trees") fake.trees.push(JSON.parse(options.body));
+    return base(url, options);
+  };
+  return fake;
+}
+
+test("only a gallery administrator may remove photos, and only uploaded photo names are accepted", async () => {
+  const fake = githubWithPhoto();
+  const options = { environment: "production", env, fetcher: fake.fetcher };
+  assert.equal((await galleryDelete(deleteRequest({ id: photoId }, null), context(), options)).status, 403);
+  for (const id of ["../package.json", "fade-1.jpg", `${photoId}.json`, "", 42]) {
+    assert.equal((await galleryDelete(deleteRequest({ id }), context(), options)).status, 400, String(id));
+  }
+  assert.equal((await galleryDelete({ headers: new Headers({ "x-ms-client-principal": admin }), json: async () => { throw new SyntaxError("bad"); } }, context(), options)).status, 400);
+  assert.deepEqual(fake.calls, []);
+});
+
+test("removing a live photo deletes the image and its sidecar from main in one commit", async () => {
+  const fake = githubWithPhoto();
+  const response = await galleryDelete(deleteRequest({ id: photoId }), context(), { environment: "production", env, fetcher: fake.fetcher });
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  assert.equal(response.jsonBody.branch, "main");
+  assert.equal(fake.trees.length, 1);
+  assert.deepEqual(fake.trees[0].tree, [
+    { path: `src/images/${photoId}`, mode: "100644", type: "blob", sha: null },
+    { path: `src/images/${photoId}.json`, mode: "100644", type: "blob", sha: null },
+  ]);
+  assert.ok(fake.calls.includes("PATCH /git/refs/heads/main"));
+});
+
+test("removing on a preview only changes the preview branch", async () => {
+  const fake = githubWithPhoto();
+  const response = await galleryDelete(deleteRequest({ id: photoId }), context(), { environment: "preview", env, fetcher: fake.fetcher });
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  assert.equal(response.jsonBody.branch, "gallery-preview-uploads");
+  assert.ok(!fake.calls.includes("PATCH /git/refs/heads/main"));
+});
+
+test("a photo that is already gone is reported without committing, and GitHub failures are clear", async () => {
+  const gone = githubWithPhoto([]);
+  const response = await galleryDelete(deleteRequest({ id: photoId }), context(), { environment: "production", env, fetcher: gone.fetcher });
+  assert.equal(response.status, 404);
+  assert.deepEqual(gone.trees, []);
+  const failing = async () => new Response("Bad credentials", { status: 401 });
+  const failed = await galleryDelete(deleteRequest({ id: photoId }), context(), { environment: "production", env, fetcher: failing });
+  assert.equal(failed.status, 502);
+  const missing = await galleryDelete(deleteRequest({ id: photoId }), context(), { environment: "production", env: {}, fetcher: gone.fetcher });
+  assert.equal(missing.status, 500);
 });

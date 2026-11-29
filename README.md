@@ -38,6 +38,14 @@ There is no storage account or separate Function App. If GitHub is unavailable t
 is marked as failed in the admin page and can be retried. Concurrent uploads are retried
 without force-pushing.
 
+### Removing photos
+
+The admin page's **Published photos** section lists every photo uploaded through `/admin`.
+**Remove** asks for confirmation, then `POST /api/gallery-delete` deletes the image and its
+sidecar from `src/images` in one commit. The photo disappears after the site redeploys.
+On a preview site, removal only changes the preview branch. Photos built into the gallery
+code (`src/assets`) aren't listed and can't be removed here.
+
 ### Production and preview uploads
 
 - **Production** (pushes to `main`): photos are committed to `GALLERY_GITHUB_BRANCH`

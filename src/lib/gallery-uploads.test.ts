@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  maxImageBytes, maxOriginalBytes, uploadGalleryImage, uploadGalleryBatch, type GalleryUploadItem,
+  maxImageBytes, maxOriginalBytes, removeGalleryImage, uploadGalleryImage, uploadGalleryBatch, type GalleryUploadItem,
 } from "./gallery-uploads";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -106,5 +106,19 @@ describe("gallery image uploads", () => {
     pending.slice(1).forEach((resolve) => resolve());
     await batch;
     expect(updates.mock.calls.filter(([, status]) => status === "uploaded")).toHaveLength(4);
+  });
+
+  it("asks the API to remove a photo and reports failures", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ id: "a.jpg", branch: "main", commit: "c2", environment: "production" }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ error: "That photo is already gone from main." }, { status: 404 }));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(removeGalleryImage("a.jpg")).resolves.toMatchObject({ id: "a.jpg", branch: "main" });
+    expect(fetcher.mock.calls[0]).toEqual(["/api/gallery-delete", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "a.jpg" }),
+    }]);
+    await expect(removeGalleryImage("a.jpg")).rejects.toThrow("Sign in again");
+    await expect(removeGalleryImage("a.jpg")).rejects.toThrow("already gone");
   });
 });

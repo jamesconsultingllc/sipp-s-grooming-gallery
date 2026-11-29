@@ -50,7 +50,9 @@ export const uploadedGalleryImages = Object.entries(metadata).map(([path, data])
   if (!src) throw new Error(`Gallery image is missing for ${path}`);
   const category = normalizeGalleryCategory(details.category, knownCategories);
   if (!knownCategories.includes(category)) knownCategories.push(category);
-  return { src, alt: details.alt, category };
+  // The image's file name (e.g. <uuid>.jpg) identifies it to the API.
+  const id = path.split("/").pop()!.replace(/\.json$/, "");
+  return { id, src, alt: details.alt, category };
 });
 
 /** Built-in categories first, then categories created through uploads alphabetically. */
@@ -135,6 +137,24 @@ export async function uploadGalleryImage(
     throw new Error(await errorMessage(response, "Publishing the photo failed. Please try again."));
   }
   return publishedSchema.parse(await response.json());
+}
+
+const removedSchema = z.object({ id: z.string(), branch: z.string(), commit: z.string() });
+
+/** Removes an uploaded photo; it disappears from the gallery once the site redeploys. */
+export async function removeGalleryImage(id: string) {
+  const response = await fetch("/api/gallery-delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  });
+  if (response.status === 401 || response.status === 403 || response.redirected) {
+    throw new Error("Your administrator session has expired. Sign in again.");
+  }
+  if (!response.ok) {
+    throw new Error(await errorMessage(response, "Removing the photo failed. Please try again."));
+  }
+  return removedSchema.parse(await response.json());
 }
 
 export type GalleryUploadItem = {

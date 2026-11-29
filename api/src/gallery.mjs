@@ -1,9 +1,21 @@
-import { createHash } from "node:crypto";
 import sharp from "sharp";
 
+/** Largest photo the API accepts (the browser shrinks photos well below this first). */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_CATEGORIES = 5;
+export const MAX_DESCRIPTION = 160;
+/** Photo ids are random UUIDs. */
+export const photoIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Keep in sync with src/lib/gallery-uploads.ts.
 const categoryPattern = /^[A-Za-z0-9](?:[A-Za-z0-9 &'-]{0,28}[A-Za-z0-9])?$/;
+const formats = { jpeg: { extension: "jpg", type: "image/jpeg" }, png: { extension: "png", type: "image/png" }, webp: { extension: "webp", type: "image/webp" } };
+
+export class GalleryError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export function normalizeCategory(value) {
   if (typeof value !== "string") return null;
@@ -11,159 +23,124 @@ export function normalizeCategory(value) {
   return categoryPattern.test(category) ? category : null;
 }
 
-/** Names of uploaded photos: a random UUID and the image's extension. */
-export const imageNamePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp)$/;
-
-/** Validates and re-encodes an upload; returns the image and its JSON sidecar for src/images. */
-export async function prepareImage(name, buffer, metadata) {
-  if (!imageNamePattern.test(name)) {
-    throw new Error("Invalid gallery upload filename.");
+/**
+ * Validates a list of categories: 1-MAX_CATEGORIES valid names, duplicates (ignoring case) removed.
+ * Names matching an existing category apart from case reuse its spelling.
+ */
+export function normalizeCategories(values, existing = []) {
+  if (!Array.isArray(values)) throw new GalleryError(400, "Choose at least one category.");
+  const result = [];
+  for (const value of values) {
+    const category = normalizeCategory(value);
+    if (!category) throw new GalleryError(400, "Category names must be 1-30 letters, numbers, spaces, &, ' or -.");
+    const spelling = [...result, ...existing].find((known) => known.toLowerCase() === category.toLowerCase()) ?? category;
+    if (!result.some((known) => known.toLowerCase() === spelling.toLowerCase())) result.push(spelling);
   }
+  if (result.length < 1) throw new GalleryError(400, "Choose at least one category.");
+  if (result.length > MAX_CATEGORIES) throw new GalleryError(400, `Choose at most ${MAX_CATEGORIES} categories.`);
+  return result;
+}
+
+export function normalizeDescription(value) {
+  const alt = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  if (!alt || alt.length > MAX_DESCRIPTION) throw new GalleryError(400, `Add a description of 1-${MAX_DESCRIPTION} characters.`);
+  return alt;
+}
+
+/**
+ * Decodes and re-encodes an image, which validates the whole file and strips EXIF/location data.
+ * `rotate` turns it by a multiple of 90 degrees after applying its EXIF orientation.
+ */
+export async function processImage(buffer, { rotate = 0 } = {}) {
   if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > MAX_IMAGE_BYTES) {
-    throw new Error("Gallery image must be between 1 byte and 10 MB.");
+    throw new GalleryError(413, "The photo must be between 1 byte and 10 MB.");
   }
-  const alt = typeof metadata?.alt === "string" ? metadata.alt.trim() : "";
-  const category = normalizeCategory(metadata?.category);
-  if (!alt || alt.length > 160 || !category) {
-    throw new Error("Invalid gallery description or category.");
+  let info;
+  try {
+    info = await sharp(buffer, { limitInputPixels: 40_000_000, failOn: "warning" }).metadata();
+  } catch {
+    throw new GalleryError(400, "That file isn't a readable JPEG, PNG, or WebP image.");
   }
-  const format = name.endsWith(".jpg") ? "jpeg" : name.split(".").at(-1);
-  const image = sharp(buffer, { limitInputPixels: 40_000_000, failOn: "warning" });
-  const info = await image.metadata();
-  if (info.format !== format || (info.pages ?? 1) > 1) {
-    throw new Error("Only non-animated JPEG, PNG, and WebP images matching their extension are supported.");
+  const format = formats[info.format];
+  if (!format || (info.pages ?? 1) > 1) {
+    throw new GalleryError(400, "Only non-animated JPEG, PNG, and WebP images are supported.");
   }
-  // Decode and re-encode to validate the full image and strip private EXIF data.
-  const content = await image.rotate().toFormat(format).toBuffer();
-  if (content.length > MAX_IMAGE_BYTES) throw new Error("Processed image exceeds 10 MB.");
-  return [
-    { path: `src/images/${name}`, content },
-    { path: `src/images/${name}.json`, content: Buffer.from(`${JSON.stringify({ alt, category }, null, 2)}\n`) },
-  ];
+  const { data, info: output } = await sharp(buffer, { limitInputPixels: 40_000_000 })
+    .rotate() // apply EXIF orientation
+    .rotate(rotate)
+    .toFormat(info.format)
+    .toBuffer({ resolveWithObject: true });
+  if (data.length > MAX_IMAGE_BYTES) throw new GalleryError(413, "The processed photo exceeds 10 MB.");
+  return { content: data, width: output.width, height: output.height, ...format };
 }
 
-function gitBlobSha(content) {
-  return createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+// ---- Gallery list (gallery.json) ----
+// { "version": 1, "photos": [{ id, file, alt, categories, width, height, uploadedAt, updatedAt? }] }, newest first.
+
+export function emptyManifest() {
+  return { version: 1, photos: [] };
 }
 
-const encodeBranch = (branch) => branch.split("/").map(encodeURIComponent).join("/");
-
-/** Chooses the branch for a deployment; preview uploads can never target the production branch. */
-export function publishConfig(environment, env = process.env) {
-  const repository = env.GALLERY_GITHUB_REPOSITORY;
-  const token = env.GALLERY_GITHUB_TOKEN;
-  const productionBranch = env.GALLERY_GITHUB_BRANCH || "main";
-  if (environment === "production") return { repository, token, branch: productionBranch };
-  if (environment !== "preview") throw new Error(`Unknown gallery environment: ${environment}`);
-  const branch = env.GALLERY_PREVIEW_BRANCH || "gallery-preview-uploads";
-  if (branch === productionBranch) {
-    throw new Error("GALLERY_PREVIEW_BRANCH must differ from GALLERY_GITHUB_BRANCH, so test uploads never reach the live site.");
-  }
-  return { repository, token, branch, createFrom: productionBranch, label: "preview " };
+function findPhoto(manifest, id) {
+  const photo = manifest.photos.find((entry) => entry.id === id);
+  if (!photo) throw new GalleryError(404, "That photo isn't in the gallery anymore.");
+  return photo;
 }
 
-function githubClient({ repository, token }, fetcher) {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "") || !token) {
-    throw new Error("Configure GALLERY_GITHUB_REPOSITORY and GALLERY_GITHUB_TOKEN.");
-  }
-  const root = `https://api.github.com/repos/${repository}`;
-  return async function request(path, method = "GET", body) {
-    const response = await fetcher(`${root}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    if (!response.ok) {
-      const error = new Error(`GitHub ${method} ${path} failed (${response.status}): ${await response.text()}`);
-      error.status = response.status;
-      throw error;
-    }
-    return response.json();
+function knownCategories(manifest) {
+  return manifest.photos.flatMap((photo) => photo.categories);
+}
+
+export function addPhoto(manifest, photo) {
+  if (manifest.photos.some((entry) => entry.id === photo.id)) return manifest;
+  const categories = normalizeCategories(photo.categories, knownCategories(manifest));
+  return { ...manifest, photos: [{ ...photo, categories }, ...manifest.photos] };
+}
+
+export function editPhoto(manifest, id, { alt, categories }, now = new Date().toISOString()) {
+  findPhoto(manifest, id);
+  const others = manifest.photos.filter((entry) => entry.id !== id);
+  const next = { alt: normalizeDescription(alt), categories: normalizeCategories(categories, knownCategories({ photos: others })) };
+  return {
+    ...manifest,
+    photos: manifest.photos.map((entry) => (entry.id === id ? { ...entry, ...next, updatedAt: now } : entry)),
   };
 }
 
-/**
- * Applies one commit to the branch, retrying (without force) if the branch moves.
- * `plan(tree)` returns the tree entries to write, or null when nothing needs to change.
- * Returns { commit, changed }.
- */
-async function commitToBranch(request, { branch, createFrom }, message, plan) {
-  if (!branch) throw new Error("No branch configured for gallery changes.");
-  for (let attempt = 0; attempt < 5; attempt++) {
-    let ref;
-    try {
-      ref = await request(`/git/ref/heads/${encodeBranch(branch)}`);
-    } catch (error) {
-      if (error.status !== 404 || !createFrom) throw error;
-      // The preview branch is created from the production branch on first use.
-      const base = await request(`/git/ref/heads/${encodeBranch(createFrom)}`);
-      try {
-        await request("/git/refs", "POST", { ref: `refs/heads/${branch}`, sha: base.object.sha });
-      } catch (createError) {
-        if (createError.status !== 422) throw createError; // 422: another request created it first
-      }
-      continue;
-    }
-    const head = await request(`/git/commits/${ref.object.sha}`);
-    const tree = await request(`/git/trees/${head.tree.sha}?recursive=1`);
-    if (tree.truncated) throw new Error("Repository tree is too large to verify gallery changes.");
-    const entries = plan(tree.tree);
-    if (!entries) return { commit: ref.object.sha, changed: false };
-    const nextTree = await request("/git/trees", "POST", { base_tree: head.tree.sha, tree: entries });
-    const commit = await request("/git/commits", "POST", { message, tree: nextTree.sha, parents: [ref.object.sha] });
-    try {
-      await request(`/git/refs/heads/${encodeBranch(branch)}`, "PATCH", { sha: commit.sha, force: false });
-      return { commit: commit.sha, changed: true };
-    } catch (error) {
-      if (![409, 422].includes(error.status) || attempt === 4) throw error;
-      // Another upload or a developer push may have advanced the branch.
-      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
-    }
-  }
-  throw new Error("Gallery commit retries exhausted.");
+export function replacePhotoFile(manifest, id, { file, width, height }, now = new Date().toISOString()) {
+  findPhoto(manifest, id);
+  return {
+    ...manifest,
+    photos: manifest.photos.map((entry) => (entry.id === id ? { ...entry, file, width, height, updatedAt: now } : entry)),
+  };
 }
 
-/** Commits an image and its sidecar; a repeated identical upload is a no-op. Returns the commit SHA. */
-export async function commitImages(files, config, fetcher = fetch) {
-  const request = githubClient(config, fetcher);
-  const entries = [];
-  for (const file of files) {
-    const blob = await request("/git/blobs", "POST", { content: file.content.toString("base64"), encoding: "base64" });
-    if (blob.sha !== gitBlobSha(file.content)) throw new Error("GitHub returned an unexpected blob checksum.");
-    entries.push({ path: file.path, mode: "100644", type: "blob", sha: blob.sha });
-  }
-  const message = `Add ${config.label ?? ""}gallery photo ${files[0].path.split("/").at(-1)}`;
-  const { commit } = await commitToBranch(request, config, message, (tree) => {
-    if (entries.every((entry) => tree.some((existing) => existing.path === entry.path && existing.sha === entry.sha))) {
-      return null;
-    }
-    for (const entry of entries) {
-      if (tree.some((existing) => existing.path === entry.path && existing.sha !== entry.sha)) {
-        throw new Error(`Refusing to overwrite existing gallery file: ${entry.path}`);
-      }
-    }
-    return entries;
-  });
-  return commit;
+export function removePhoto(manifest, id) {
+  const photo = findPhoto(manifest, id);
+  return { manifest: { ...manifest, photos: manifest.photos.filter((entry) => entry.id !== id) }, photo };
 }
 
-/**
- * Deletes an uploaded photo and its sidecar in one commit.
- * Returns { commit, removed }; removed is false when neither file exists on the branch.
- */
-export async function removeImage(name, config, fetcher = fetch) {
-  if (!imageNamePattern.test(name)) throw new Error("Invalid gallery photo name.");
-  const request = githubClient(config, fetcher);
-  const paths = [`src/images/${name}`, `src/images/${name}.json`];
-  const message = `Remove ${config.label ?? ""}gallery photo ${name}`;
-  const { commit, changed } = await commitToBranch(request, config, message, (tree) => {
-    const existing = paths.filter((path) => tree.some((entry) => entry.path === path && entry.type === "blob"));
-    return existing.length ? existing.map((path) => ({ path, mode: "100644", type: "blob", sha: null })) : null;
+/** Renames a category on every photo; renaming to an existing category merges them. */
+export function renameCategory(manifest, from, to, now = new Date().toISOString()) {
+  const source = normalizeCategory(from);
+  const target = normalizeCategory(to);
+  if (!source || !target) throw new GalleryError(400, "Category names must be 1-30 letters, numbers, spaces, &, ' or -.");
+  const matches = (category) => category.toLowerCase() === source.toLowerCase();
+  if (!manifest.photos.some((photo) => photo.categories.some(matches))) {
+    throw new GalleryError(404, `No uploaded photos use the category "${source}".`);
+  }
+  // Reuse an existing spelling of the target (other than the category being renamed).
+  const existing = knownCategories(manifest).find((category) => !matches(category) && category.toLowerCase() === target.toLowerCase());
+  const spelling = existing ?? target;
+  let changed = 0;
+  const photos = manifest.photos.map((photo) => {
+    if (!photo.categories.some(matches)) return photo;
+    changed++;
+    const categories = [];
+    for (const category of photo.categories.map((category) => (matches(category) ? spelling : category))) {
+      if (!categories.some((known) => known.toLowerCase() === category.toLowerCase())) categories.push(category);
+    }
+    return { ...photo, categories, updatedAt: now };
   });
-  return { commit, removed: changed };
+  return { manifest: { ...manifest, photos }, changed, category: spelling };
 }

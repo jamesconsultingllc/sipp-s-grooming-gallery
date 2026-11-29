@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { galleryPhotoSchema } from "./gallery-photos";
 
 export const defaultGalleryCategories = ["Fades", "Beards", "Shop", "Sipp", "Design"];
 /** Largest photo the API accepts, after shrinking in the browser. */
@@ -9,6 +10,8 @@ export const maxOriginalBytes = 50 * 1024 * 1024;
 export const maxImageEdge = 2560;
 export const imageTypes = ["image/jpeg", "image/png", "image/webp"];
 export const maxCategoryLength = 30;
+export const maxCategoriesPerPhoto = 5;
+export const maxDescriptionLength = 160;
 // Keep in sync with api/src/gallery.mjs.
 const categoryPattern = /^[A-Za-z0-9](?:[A-Za-z0-9 &'-]{0,28}[A-Za-z0-9])?$/;
 
@@ -30,44 +33,25 @@ export function mergeGalleryCategories(...lists: readonly (readonly string[])[])
   return merged;
 }
 
-const categorySchema = z.string().refine(isValidGalleryCategory,
-  "Category names must be 1-30 letters, numbers, spaces, &, ' or -, and start and end with a letter or number.");
+/** Built-in categories first, then every other category used by a photo, alphabetically. */
+export function galleryCategoriesFor(photos: readonly { categories?: readonly string[] }[]) {
+  const extra = mergeGalleryCategories(photos.flatMap((photo) => photo.categories ?? []))
+    .filter((category) => !defaultGalleryCategories.some((known) => known.toLowerCase() === category.toLowerCase()))
+    .sort((a, b) => a.localeCompare(b));
+  return [...defaultGalleryCategories, ...extra];
+}
 
-const metadataSchema = z.object({
-  alt: z.string().trim().min(1).max(160),
-  category: categorySchema,
+const categoriesSchema = z.array(z.string().refine(isValidGalleryCategory,
+  "Category names must be 1-30 letters, numbers, spaces, &, ' or -, and start and end with a letter or number."))
+  .min(1, "Choose at least one category.")
+  .max(maxCategoriesPerPhoto, `Choose at most ${maxCategoriesPerPhoto} categories.`);
+const detailsSchema = z.object({
+  alt: z.string().trim().min(1, "Add a description.").max(maxDescriptionLength),
+  categories: categoriesSchema,
 });
 
-const metadata = import.meta.glob("../images/*.json", { eager: true, import: "default" });
-const images = import.meta.glob<string>("../images/*.{jpg,png,webp}", {
-  eager: true, query: "?url", import: "default",
-});
-
-const knownCategories = [...defaultGalleryCategories];
-export const uploadedGalleryImages = Object.entries(metadata).map(([path, data]) => {
-  const details = metadataSchema.parse(data);
-  const src = images[path.replace(/\.json$/, "")];
-  if (!src) throw new Error(`Gallery image is missing for ${path}`);
-  const category = normalizeGalleryCategory(details.category, knownCategories);
-  if (!knownCategories.includes(category)) knownCategories.push(category);
-  // The image's file name (e.g. <uuid>.jpg) identifies it to the API.
-  const id = path.split("/").pop()!.replace(/\.json$/, "");
-  return { id, src, alt: details.alt, category };
-});
-
-/** Built-in categories first, then categories created through uploads alphabetically. */
-export const galleryCategories = [
-  ...defaultGalleryCategories,
-  ...knownCategories.slice(defaultGalleryCategories.length).sort((a, b) => a.localeCompare(b)),
-];
-
-const publishedSchema = z.object({
-  path: z.string(),
-  branch: z.string(),
-  commit: z.string(),
-  environment: z.enum(["production", "preview"]),
-});
-export type PublishedPhoto = z.infer<typeof publishedSchema>;
+const photoResponseSchema = z.object({ photo: galleryPhotoSchema, environment: z.enum(["production", "preview"]) });
+export type UploadedPhoto = z.infer<typeof photoResponseSchema>;
 
 /** Scales a photo to at most maxImageEdge pixels and re-encodes it as JPEG, dropping EXIF data. */
 export async function shrinkImage(file: Blob): Promise<Blob> {
@@ -99,13 +83,31 @@ async function errorMessage(response: Response, fallback: string) {
   }
 }
 
+/** Turns API failures into messages an administrator can act on. */
+async function checkResponse(response: Response, fallback: string) {
+  if (response.status === 401 || response.status === 403 || response.redirected) {
+    throw new Error("Your administrator session has expired. Sign in again.");
+  }
+  if (!response.ok) throw new Error(await errorMessage(response, fallback));
+  return response.json();
+}
+
+async function postJson(path: string, body: unknown, fallback: string) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return checkResponse(response, fallback);
+}
+
 export async function uploadGalleryImage(
   file: File,
   alt: string,
-  category: string,
+  categories: readonly string[],
   prepare: (file: File) => Promise<Blob> = shrinkImage,
-): Promise<PublishedPhoto> {
-  const details = metadataSchema.parse({ alt, category });
+): Promise<UploadedPhoto> {
+  const details = detailsSchema.parse({ alt, categories });
   if (!imageTypes.includes(file.type) || !file.size || file.size > maxOriginalBytes) {
     throw new Error("Choose a JPEG, PNG, or WebP image up to 50 MB.");
   }
@@ -123,45 +125,38 @@ export async function uploadGalleryImage(
     headers: {
       "Content-Type": photo.type || file.type,
       "x-gallery-alt": encodeURIComponent(details.alt),
-      "x-gallery-category": encodeURIComponent(details.category),
+      "x-gallery-categories": encodeURIComponent(JSON.stringify(details.categories)),
     },
     body: photo,
   });
-  if (response.status === 401 || response.status === 403 || response.redirected) {
-    throw new Error("Your administrator session has expired. Sign in again.");
-  }
-  if (response.status === 400 || response.status === 413) {
-    throw new Error(await errorMessage(response, "The photo was rejected. Try a different photo."));
-  }
-  if (!response.ok) {
-    throw new Error(await errorMessage(response, "Publishing the photo failed. Please try again."));
-  }
-  return publishedSchema.parse(await response.json());
+  return photoResponseSchema.parse(await checkResponse(response, "Uploading the photo failed. Please try again."));
 }
 
-const removedSchema = z.object({ id: z.string(), branch: z.string(), commit: z.string() });
+export async function editGalleryImage(id: string, alt: string, categories: readonly string[]) {
+  const details = detailsSchema.parse({ alt, categories });
+  return photoResponseSchema.parse(await postJson("/api/gallery-edit", { id, ...details }, "Saving the changes failed. Please try again."));
+}
 
-/** Removes an uploaded photo; it disappears from the gallery once the site redeploys. */
+export async function rotateGalleryImage(id: string, degrees: 90 | -90 | 180) {
+  return photoResponseSchema.parse(await postJson("/api/gallery-rotate", { id, degrees }, "Rotating the photo failed. Please try again."));
+}
+
+/** Removes an uploaded photo from the gallery. */
 export async function removeGalleryImage(id: string) {
-  const response = await fetch("/api/gallery-delete", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id }),
-  });
-  if (response.status === 401 || response.status === 403 || response.redirected) {
-    throw new Error("Your administrator session has expired. Sign in again.");
-  }
-  if (!response.ok) {
-    throw new Error(await errorMessage(response, "Removing the photo failed. Please try again."));
-  }
-  return removedSchema.parse(await response.json());
+  return z.object({ id: z.string() }).parse(await postJson("/api/gallery-delete", { id }, "Removing the photo failed. Please try again."));
+}
+
+/** Renames a category on every uploaded photo; renaming to an existing category merges them. */
+export async function renameGalleryCategory(from: string, to: string) {
+  return z.object({ changed: z.number(), category: z.string() })
+    .parse(await postJson("/api/gallery-rename-category", { from, to }, "Renaming the category failed. Please try again."));
 }
 
 export type GalleryUploadItem = {
   id: string;
   file: File;
   alt: string;
-  category: string;
+  categories: string[];
   status: "pending" | "uploading" | "uploaded" | "failed";
   error?: string;
 };
@@ -169,7 +164,7 @@ export type GalleryUploadItem = {
 export async function uploadGalleryBatch(
   items: GalleryUploadItem[],
   onUpdate: (id: string, status: GalleryUploadItem["status"], error?: string) => void,
-  upload: (file: File, alt: string, category: string) => Promise<unknown> = uploadGalleryImage,
+  upload: (file: File, alt: string, categories: string[]) => Promise<unknown> = uploadGalleryImage,
 ) {
   const queue = items.filter((item) => item.status !== "uploaded");
   async function uploadNext() {
@@ -177,13 +172,13 @@ export async function uploadGalleryBatch(
     while ((item = queue.shift())) {
       onUpdate(item.id, "uploading");
       try {
-        await upload(item.file, item.alt, item.category);
+        await upload(item.file, item.alt, item.categories);
         onUpdate(item.id, "uploaded");
       } catch (error) {
         onUpdate(item.id, "failed", error instanceof Error ? error.message : "Upload failed.");
       }
     }
   }
-  // Bound parallel transfers while allowing any number of selected photos.
+  // Bound parallel uploads while allowing any number of selected photos.
   await Promise.all(Array.from({ length: Math.min(3, queue.length) }, uploadNext));
 }

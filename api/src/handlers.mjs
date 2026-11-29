@@ -1,0 +1,175 @@
+import { app } from "@azure/functions";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import {
+  GalleryError, MAX_IMAGE_BYTES, addPhoto, editPhoto, normalizeCategories, normalizeDescription, photoIdPattern,
+  processImage, removePhoto, renameCategory, replacePhotoFile,
+} from "./gallery.mjs";
+import { createR2, r2Config } from "./r2.mjs";
+
+/**
+ * The deploy workflow writes api/environment.json, marking only builds of main as production.
+ * App settings can't be used for this because Static Web Apps copies production settings into
+ * preview environments, so anything else (including a missing file) is treated as a preview.
+ */
+export function deploymentEnvironment(read = () => readFileSync(new URL("../environment.json", import.meta.url), "utf8")) {
+  try {
+    return JSON.parse(read()).environment === "production" ? "production" : "preview";
+  } catch {
+    return "preview";
+  }
+}
+
+const currentEnvironment = deploymentEnvironment();
+
+export function isAdmin(header) {
+  if (!header) return false;
+  try {
+    const principal = JSON.parse(Buffer.from(header, "base64").toString("utf8"));
+    return Array.isArray(principal.userRoles) && principal.userRoles.includes("gallery_admin");
+  } catch {
+    return false;
+  }
+}
+
+const reply = (status, jsonBody) => ({ status, headers: { "Cache-Control": "no-store" }, jsonBody });
+const failure = (status, error) => reply(status, { error });
+
+/**
+ * Wraps an admin action: checks the role, connects to this environment's R2 folder, and turns
+ * errors into safe responses. Tests pass { environment, env, fetcher } as the third argument.
+ */
+function adminAction(name, action) {
+  return async (request, context, { environment = currentEnvironment, env = process.env, fetcher = fetch } = {}) => {
+    // This header is trusted only behind the managed Static Web Apps API proxy.
+    if (!isAdmin(request.headers.get("x-ms-client-principal"))) {
+      return failure(403, "Gallery administrator access is required.");
+    }
+    let r2;
+    try {
+      r2 = createR2(r2Config(env), environment, fetcher);
+    } catch (error) {
+      context.error("Gallery storage is not configured.", error);
+      return failure(500, "Photo storage isn't configured. Please contact the site administrator.");
+    }
+    try {
+      return reply(200, { ...(await action(request, r2, context)), environment });
+    } catch (error) {
+      if (error instanceof GalleryError) return failure(error.status, error.message);
+      context.error(`Gallery ${name} failed.`, error);
+      return failure(502, "The photo storage didn't respond. Please try again.");
+    }
+  };
+}
+
+async function readJson(request) {
+  try {
+    const body = await request.json();
+    if (body && typeof body === "object" && !Array.isArray(body)) return body;
+  } catch {
+    // Rejected below.
+  }
+  throw new GalleryError(400, "Send the request as a JSON object.");
+}
+
+function photoId(value) {
+  if (typeof value !== "string" || !photoIdPattern.test(value)) throw new GalleryError(400, "That isn't an uploaded gallery photo.");
+  return value;
+}
+
+/** Reads the description and categories sent with an upload. */
+export function readUploadDetails(headers) {
+  let alt = "";
+  let categories = null;
+  try {
+    alt = decodeURIComponent(headers.get("x-gallery-alt") ?? "");
+    categories = JSON.parse(decodeURIComponent(headers.get("x-gallery-categories") ?? ""));
+  } catch {
+    throw new GalleryError(400, "Send the photo's description and categories.");
+  }
+  return { alt: normalizeDescription(alt), categories: normalizeCategories(categories) };
+}
+
+export const galleryUpload = adminAction("upload", async (request, r2) => {
+  const contentType = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (!["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+    throw new GalleryError(400, "Send a JPEG, PNG, or WebP image.");
+  }
+  const details = readUploadDetails(request.headers);
+  if (Number(request.headers.get("content-length")) > MAX_IMAGE_BYTES) throw new GalleryError(413, "The photo is larger than 10 MB.");
+  const image = await processImage(Buffer.from(await request.arrayBuffer()));
+
+  const id = randomUUID();
+  const file = `photos/${id}.${image.extension}`;
+  const photo = {
+    id, file, alt: details.alt, categories: details.categories,
+    width: image.width, height: image.height, uploadedAt: new Date().toISOString(),
+  };
+  await r2.putPhoto(file, image.content, image.type);
+  try {
+    const manifest = await r2.updateList((list) => addPhoto(list, photo));
+    return { photo: manifest.photos.find((entry) => entry.id === id) };
+  } catch (error) {
+    await r2.deletePhoto(file).catch(() => {}); // don't leave an unlisted file behind
+    throw error;
+  }
+});
+
+export const galleryEdit = adminAction("edit", async (request, r2) => {
+  const body = await readJson(request);
+  const id = photoId(body.id);
+  const manifest = await r2.updateList((list) => editPhoto(list, id, { alt: body.alt, categories: body.categories }));
+  return { photo: manifest.photos.find((entry) => entry.id === id) };
+});
+
+export const galleryRotate = adminAction("rotate", async (request, r2) => {
+  const body = await readJson(request);
+  const id = photoId(body.id);
+  if (![90, 180, 270, -90].includes(body.degrees)) throw new GalleryError(400, "Rotate by 90, 180 or 270 degrees.");
+  const { manifest } = await r2.readList();
+  const current = manifest.photos.find((entry) => entry.id === id);
+  if (!current) throw new GalleryError(404, "That photo isn't in the gallery anymore.");
+
+  const image = await processImage(await r2.getPhoto(current.file), { rotate: body.degrees });
+  // A new file name, because photos are cached for a year under their old name.
+  const file = `photos/${id}-${Date.now().toString(36)}.${image.extension}`;
+  await r2.putPhoto(file, image.content, image.type);
+  let previous;
+  let updated;
+  try {
+    updated = await r2.updateList((list) => {
+      previous = list.photos.find((entry) => entry.id === id)?.file;
+      return replacePhotoFile(list, id, { file, width: image.width, height: image.height });
+    });
+  } catch (error) {
+    await r2.deletePhoto(file).catch(() => {});
+    throw error;
+  }
+  if (previous && previous !== file) await r2.deletePhoto(previous).catch(() => {});
+  return { photo: updated.photos.find((entry) => entry.id === id) };
+});
+
+export const galleryDelete = adminAction("delete", async (request, r2) => {
+  const body = await readJson(request);
+  const id = photoId(body.id);
+  // Remove it from the list first so it disappears from the gallery immediately.
+  const { photo } = await r2.updateList((list) => removePhoto(list, id));
+  await r2.deletePhoto(photo.file);
+  return { id };
+});
+
+export const galleryRenameCategory = adminAction("category rename", async (request, r2) => {
+  const body = await readJson(request);
+  const { changed, category } = await r2.updateList((list) => renameCategory(list, body.from, body.to));
+  return { changed, category };
+});
+
+for (const [name, route, handler] of [
+  ["galleryUpload", "gallery-upload", galleryUpload],
+  ["galleryEdit", "gallery-edit", galleryEdit],
+  ["galleryRotate", "gallery-rotate", galleryRotate],
+  ["galleryDelete", "gallery-delete", galleryDelete],
+  ["galleryRenameCategory", "gallery-rename-category", galleryRenameCategory],
+]) {
+  app.http(name, { route, methods: ["POST"], authLevel: "anonymous", handler: (request, context) => handler(request, context) });
+}

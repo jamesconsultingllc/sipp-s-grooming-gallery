@@ -1,0 +1,99 @@
+import { AwsClient } from "aws4fetch";
+import { GalleryError, emptyManifest } from "./gallery.mjs";
+
+/** Long-lived cache for photos: every file name is unique, so a photo's bytes never change. */
+const PHOTO_CACHE = "public, max-age=31536000, immutable";
+/** The gallery list must never be served stale. */
+const LIST_CACHE = "no-cache, no-store, must-revalidate";
+
+export function r2Config(env = process.env) {
+  const names = { accountId: "R2_ACCOUNT_ID", accessKeyId: "R2_ACCESS_KEY_ID", secretAccessKey: "R2_SECRET_ACCESS_KEY", bucket: "R2_BUCKET" };
+  const config = Object.fromEntries(Object.entries(names).map(([key, name]) => [key, env[name]]));
+  const missing = Object.entries(names).filter(([key]) => !config[key]).map(([, name]) => name);
+  if (missing.length) throw new Error(`Missing R2 settings: ${missing.join(", ")}`);
+  if (!/^[a-f0-9]{32}$/.test(config.accountId)) throw new Error("R2_ACCOUNT_ID must be the 32-character account ID.");
+  if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(config.bucket)) throw new Error("R2_BUCKET is not a valid bucket name.");
+  return config;
+}
+
+/**
+ * Minimal R2 client (S3-compatible API). `prefix` is "production" or "preview", so preview sites can
+ * never touch live photos. `fetcher` is injectable for tests.
+ */
+export function createR2(config, prefix, fetcher = fetch) {
+  if (prefix !== "production" && prefix !== "preview") throw new Error(`Unknown gallery environment: ${prefix}`);
+  const aws = new AwsClient({ accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey, service: "s3", region: "auto" });
+  const base = `https://${config.accountId}.r2.cloudflarestorage.com/${config.bucket}/${prefix}/`;
+  const listKey = "gallery.json";
+
+  async function send(key, init = {}) {
+    const signed = await aws.sign(base + key.split("/").map(encodeURIComponent).join("/"), init);
+    return fetcher(signed);
+  }
+  async function fail(response, action) {
+    const detail = await response.text().catch(() => "");
+    const error = new Error(`R2 ${action} failed (${response.status}): ${detail.slice(0, 300)}`);
+    error.status = response.status;
+    return error;
+  }
+
+  async function readList() {
+    const response = await send(listKey, { method: "GET" });
+    if (response.status === 404) return { manifest: emptyManifest(), etag: null };
+    if (!response.ok) throw await fail(response, "reading the gallery list");
+    const manifest = await response.json();
+    if (manifest?.version !== 1 || !Array.isArray(manifest.photos)) throw new Error("The gallery list is not in the expected format.");
+    return { manifest, etag: response.headers.get("etag") };
+  }
+
+  return {
+    readList,
+
+    /**
+     * Applies `change(manifest)` and saves it only if nobody changed the list meanwhile (conditional
+     * write), retrying with the latest list otherwise. `change` returns the new manifest, or an
+     * object with a `manifest` property plus anything else to hand back to the caller.
+     */
+    async updateList(change) {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const { manifest, etag } = await readList();
+        const outcome = change(manifest);
+        const next = outcome?.manifest ?? outcome;
+        const response = await send(listKey, {
+          method: "PUT",
+          body: `${JSON.stringify(next, null, 2)}\n`,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": LIST_CACHE,
+            ...(etag ? { "If-Match": etag } : { "If-None-Match": "*" }),
+          },
+        });
+        if (response.ok) return outcome;
+        if (response.status !== 412) throw await fail(response, "saving the gallery list");
+        // Someone else saved first; retry against their version.
+        await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1) + Math.random() * 50));
+      }
+      throw new GalleryError(503, "The gallery is busy. Please try again.");
+    },
+
+    async getPhoto(file) {
+      const response = await send(file, { method: "GET" });
+      if (!response.ok) throw await fail(response, `reading ${file}`);
+      return Buffer.from(await response.arrayBuffer());
+    },
+
+    async putPhoto(file, content, contentType) {
+      const response = await send(file, {
+        method: "PUT",
+        body: content,
+        headers: { "Content-Type": contentType, "Cache-Control": PHOTO_CACHE, "If-None-Match": "*" },
+      });
+      if (!response.ok) throw await fail(response, `saving ${file}`);
+    },
+
+    async deletePhoto(file) {
+      const response = await send(file, { method: "DELETE" });
+      if (!response.ok && response.status !== 404) throw await fail(response, `deleting ${file}`);
+    },
+  };
+}

@@ -1,10 +1,11 @@
 ﻿import { motion, AnimatePresence } from "framer-motion";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { X, ArrowLeft, Camera } from "lucide-react";
 import { Link } from "react-router-dom";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import { galleryCategories, uploadedGalleryImages } from "@/lib/gallery-uploads";
+import { useGalleryPhotos } from "@/lib/gallery-photos";
+import { galleryCategoriesFor } from "@/lib/gallery-uploads";
 
 // Using renamed high-quality assets
 import shopMain from "@/assets/shop-main.jpg";
@@ -31,38 +32,42 @@ import beard2 from "@/assets/beard-2.jpg";
 import design1 from "@/assets/design-1.jpg";
 import design2 from "@/assets/design-2.jpg";
 
-const galleryImages = [
-  ...uploadedGalleryImages,
-  { src: fade1, alt: "Precision skin fade", category: "Fades" },
-  { src: fade2, alt: "High taper fade", category: "Fades" },
-  { src: beard1, alt: "Clean beard shaping", category: "Beards" },
-  { src: shopMain, alt: "Professional grooming at The Art of Barbering", category: "Shop" },
-  { src: fade3, alt: "Drop fade with surgical precision", category: "Fades" },
-  { src: shopChair1, alt: "Vintage exotic leather chair details", category: "Shop" },
-  { src: fade4, alt: "Classic buzz cut and edge-up", category: "Fades" },
-  { src: sippAction1, alt: "Sipp The Surgeon in action", category: "Sipp" },
-  { src: design1, alt: "Custom hair design and part", category: "Design" },
-  { src: shopService1, alt: "Premium service experience", category: "Shop" },
-  { src: fade5, alt: "Textured top with high fade", category: "Fades" },
-  { src: shopTools1, alt: "The surgical toolkit", category: "Shop" },
-  { src: shopChairsWide, alt: "Restored exotic leather chairs collection", category: "Shop" },
-  { src: sippSignature1, alt: "Sipp The Surgeon signature work", category: "Sipp" },
-  { src: beardDetail1, alt: "Detailed beard restoration", category: "Beards" },
-  { src: shopStation1, alt: "Luxury grooming station", category: "Shop" },
-  { src: fadeDetail1, alt: "Precision edge work", category: "Fades" },
-  { src: sippExcellence1, alt: "Modern barbering excellence", category: "Sipp" },
-  { src: shopVibe1, alt: "Grand Prairie shop vibes", category: "Shop" },
-  { src: shopExterior, alt: "The Art of Barbering exterior", category: "Shop" },
-  { src: fade6, alt: "Sharp skin fade lineup", category: "Fades" },
-  { src: beard2, alt: "Full beard grooming", category: "Beards" },
-  { src: design2, alt: "Creative freestyle design", category: "Design" },
+// Photos built into the site. Uploaded photos are loaded from the live gallery list and shown first.
+const builtInImages = [
+  { src: fade1, alt: "Precision skin fade", categories: ["Fades"] },
+  { src: fade2, alt: "High taper fade", categories: ["Fades"] },
+  { src: beard1, alt: "Clean beard shaping", categories: ["Beards"] },
+  { src: shopMain, alt: "Professional grooming at The Art of Barbering", categories: ["Shop"] },
+  { src: fade3, alt: "Drop fade with surgical precision", categories: ["Fades"] },
+  { src: shopChair1, alt: "Vintage exotic leather chair details", categories: ["Shop"] },
+  { src: fade4, alt: "Classic buzz cut and edge-up", categories: ["Fades"] },
+  { src: sippAction1, alt: "Sipp The Surgeon in action", categories: ["Sipp"] },
+  { src: design1, alt: "Custom hair design and part", categories: ["Design"] },
+  { src: shopService1, alt: "Premium service experience", categories: ["Shop"] },
+  { src: fade5, alt: "Textured top with high fade", categories: ["Fades"] },
+  { src: shopTools1, alt: "The surgical toolkit", categories: ["Shop"] },
+  { src: shopChairsWide, alt: "Restored exotic leather chairs collection", categories: ["Shop"] },
+  { src: sippSignature1, alt: "Sipp The Surgeon signature work", categories: ["Sipp"] },
+  { src: beardDetail1, alt: "Detailed beard restoration", categories: ["Beards"] },
+  { src: shopStation1, alt: "Luxury grooming station", categories: ["Shop"] },
+  { src: fadeDetail1, alt: "Precision edge work", categories: ["Fades"] },
+  { src: sippExcellence1, alt: "Modern barbering excellence", categories: ["Sipp"] },
+  { src: shopVibe1, alt: "Grand Prairie shop vibes", categories: ["Shop"] },
+  { src: shopExterior, alt: "The Art of Barbering exterior", categories: ["Shop"] },
+  { src: fade6, alt: "Sharp skin fade lineup", categories: ["Fades"] },
+  { src: beard2, alt: "Full beard grooming", categories: ["Beards"] },
+  { src: design2, alt: "Creative freestyle design", categories: ["Design"] },
 ];
-
-const categories = ["All", ...galleryCategories];
 
 const Gallery = () => {
   const [filter, setFilter] = useState("All");
   const [selected, setSelected] = useState<number | null>(null);
+  const uploaded = useGalleryPhotos();
+  const galleryImages = useMemo(
+    () => [...(uploaded.data ?? []).map(({ src, alt, categories }) => ({ src, alt, categories })), ...builtInImages],
+    [uploaded.data],
+  );
+  const categories = ["All", ...galleryCategoriesFor(galleryImages)];
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -70,7 +75,7 @@ const Gallery = () => {
 
   const filteredImages = filter === "All" 
     ? galleryImages 
-    : galleryImages.filter(img => img.category === filter);
+    : galleryImages.filter(img => img.categories.includes(filter));
 
   return (
     <div className="min-h-screen bg-background pt-24">
@@ -133,7 +138,7 @@ const Gallery = () => {
                 />
                 <div className="absolute inset-0 bg-background/0 group-hover:bg-background/60 transition-colors duration-500 flex flex-col justify-end p-6">
                   <span className="font-body text-[10px] tracking-[0.2em] uppercase text-primary opacity-0 group-hover:opacity-100 transition-opacity duration-300 mb-1">
-                    {img.category}
+                    {img.categories.join(" · ")}
                   </span>
                   <span className="font-display text-sm text-foreground opacity-0 group-hover:opacity-100 transition-opacity duration-300 font-semibold">
                     {img.alt}
@@ -193,7 +198,7 @@ const Gallery = () => {
                 className="mt-6 text-center"
               >
                 <p className="font-body text-primary text-xs tracking-[0.3em] uppercase mb-2">
-                  {galleryImages[selected].category}
+                  {galleryImages[selected].categories.join(" · ")}
                 </p>
                 <h3 className="font-display text-xl md:text-2xl font-bold text-foreground">
                   {galleryImages[selected].alt}

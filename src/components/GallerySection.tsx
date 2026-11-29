@@ -4,7 +4,7 @@ import { useInView } from "framer-motion";
 import { useRef } from "react";
 import { X, ExternalLink } from "lucide-react";
 import { Link } from "react-router-dom";
-import { uploadedGalleryImages } from "@/lib/gallery-uploads";
+import { useGalleryPhotos } from "@/lib/gallery-photos";
 
 import fade1 from "@/assets/fade-1.jpg";
 import fade2 from "@/assets/fade-2.jpg";
@@ -18,8 +18,7 @@ import design1 from "@/assets/design-1.jpg";
 import shopMain from "@/assets/shop-main.jpg";
 import sippAction1 from "@/assets/sipp-action-1.jpg";
 
-const allImages = [
-  ...uploadedGalleryImages,
+const builtInImages = [
   { src: fade1, alt: "Precision skin fade" },
   { src: fade2, alt: "High taper fade" },
   { src: fade3, alt: "Drop fade" },
@@ -38,10 +37,12 @@ const GallerySection = () => {
   const inView = useInView(ref, { once: true, margin: "-100px" });
   const [selected, setSelected] = useState<number | null>(null);
 
-  // Randomly pick 6 images on mount
+  // Randomly pick 6 images, re-picking once uploaded photos load
+  const uploaded = useGalleryPhotos();
   const images = useMemo(() => {
+    const allImages = [...(uploaded.data ?? []).map(({ src, alt }) => ({ src, alt })), ...builtInImages];
     return [...allImages].sort(() => 0.5 - Math.random()).slice(0, 6);
-  }, []);
+  }, [uploaded.data]);
 
   return (
     <section id="gallery" className="section-fade py-24 md:py-32">

@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createR2, r2Config } from "../src/r2.mjs";
+import { addPhoto } from "../src/gallery.mjs";
+import { fakeR2, r2Env } from "./fake-r2.mjs";
+
+const photo = (id) => ({ id, file: `photos/${id}.jpg`, alt: id, categories: ["Fades"], width: 1, height: 1, uploadedAt: "t" });
+
+test("settings are required and validated", () => {
+  assert.deepEqual(r2Config(r2Env), { accountId: r2Env.R2_ACCOUNT_ID, accessKeyId: "test-key", secretAccessKey: "test-secret", bucket: "sipp-gallery" });
+  assert.throws(() => r2Config({}), /R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET/);
+  assert.throws(() => r2Config({ ...r2Env, R2_ACCOUNT_ID: "nope" }), /32-character/);
+  assert.throws(() => r2Config({ ...r2Env, R2_BUCKET: "Bad_Bucket" }), /bucket name/);
+  assert.throws(() => createR2(r2Config(r2Env), "../production"), /Unknown gallery environment/);
+});
+
+test("requests are signed and stay inside the environment's folder", async () => {
+  const r2 = fakeR2();
+  const client = createR2(r2Config(r2Env), "preview", r2.fetcher);
+  await client.putPhoto("photos/a.jpg", Buffer.from("x"), "image/jpeg");
+  assert.ok(r2.objects.has("preview/photos/a.jpg"));
+  assert.match(r2.log[0].auth, /^AWS4-HMAC-SHA256 Credential=test-key\/\d{8}\/auto\/s3\/aws4_request/);
+  assert.equal(r2.objects.get("preview/photos/a.jpg").cache, "public, max-age=31536000, immutable");
+  await assert.rejects(client.putPhoto("photos/a.jpg", Buffer.from("y"), "image/jpeg"), /412/, "photos are never overwritten");
+});
+
+test("the first save creates the list, later saves are conditional, and the list is never cached", async () => {
+  const r2 = fakeR2();
+  const client = createR2(r2Config(r2Env), "production", r2.fetcher);
+  assert.deepEqual((await client.readList()).manifest, { version: 1, photos: [] });
+  await client.updateList((list) => addPhoto(list, photo("a")));
+  assert.equal(r2.log.at(-1).headers.get("if-none-match"), "*");
+  await client.updateList((list) => addPhoto(list, photo("b")));
+  assert.match(r2.log.at(-1).headers.get("if-match"), /^"[0-9a-f]{32}"$/);
+  assert.equal(r2.objects.get("production/gallery.json").cache, "no-cache, no-store, must-revalidate");
+  assert.deepEqual(r2.list("production").photos.map((p) => p.id), ["b", "a"]);
+});
+
+test("simultaneous saves are retried so no change is lost", async () => {
+  const r2 = fakeR2();
+  const client = createR2(r2Config(r2Env), "production", r2.fetcher);
+  await Promise.all(["a", "b", "c", "d", "e"].map((id) => client.updateList((list) => addPhoto(list, photo(id)))));
+  assert.deepEqual(r2.list("production").photos.map((p) => p.id).sort(), ["a", "b", "c", "d", "e"]);
+  assert.ok(r2.log.some((entry) => entry.method === "PUT") );
+});
+
+test("a corrupt list or storage errors fail clearly", async () => {
+  const r2 = fakeR2();
+  r2.objects.set("production/gallery.json", { body: Buffer.from('{"photos":"oops"}'), etag: '"1"' });
+  await assert.rejects(createR2(r2Config(r2Env), "production", r2.fetcher).readList(), /expected format/);
+  const down = fakeR2({ failWith: 500 });
+  await assert.rejects(createR2(r2Config(r2Env), "production", down.fetcher).readList(), /R2 reading the gallery list failed \(500\)/);
+});

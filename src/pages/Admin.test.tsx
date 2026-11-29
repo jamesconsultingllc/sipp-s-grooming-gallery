@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import Admin from "./Admin";
 import { uploadGalleryBatch } from "@/lib/gallery-uploads";
+import { renderWithProviders } from "@/test/render";
 
 vi.mock("@/lib/gallery-uploads", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/gallery-uploads")>()),
@@ -11,76 +11,59 @@ vi.mock("@/lib/gallery-uploads", async (importOriginal) => ({
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
+/** /.auth/me answers with the given roles; the gallery list has one photo using a custom category. */
+function stubFetch(roles: string[]) {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/.auth/me") return Response.json({ clientPrincipal: { userRoles: roles } });
+    return Response.json({ version: 1, photos: [
+      { id: "p1", file: "photos/p1.jpg", alt: "Kid's cut", categories: ["Kids Cuts"], width: 1, height: 1, uploadedAt: "t" },
+    ] });
+  }));
+}
+
 it("does not expose upload controls to non-administrators", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["authenticated"] } })));
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  stubFetch(["authenticated"]);
+  renderWithProviders(<Admin />);
   expect(await screen.findByText("Sign in")).toHaveAttribute("href", "/.auth/login/aad?post_login_redirect_uri=/admin");
   expect(screen.queryByLabelText("Photo")).not.toBeInTheDocument();
 });
 
-it("an administrator selects multiple photos and supplies their descriptions and categories", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery_admin"] } })));
+it("an administrator uploads several photos, each with one or more categories", async () => {
+  stubFetch(["gallery_admin"]);
   vi.mocked(uploadGalleryBatch).mockImplementation(async (items, onUpdate) => {
     items.forEach((item) => onUpdate(item.id, "uploaded"));
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  renderWithProviders(<Admin />);
   const input = await screen.findByLabelText("Photo");
   expect(input).toHaveAttribute("multiple");
-  const file = new File(["photo"], "photo.jpg", { type: "image/jpeg" });
-  const second = new File(["second"], "fade.jpg", { type: "image/jpeg" });
-  fireEvent.change(input, { target: { files: [file, second] } });
+  const first = new File(["a"], "photo.jpg", { type: "image/jpeg" });
+  const second = new File(["b"], "fade.jpg", { type: "image/jpeg" });
+  fireEvent.change(input, { target: { files: [first, second] } });
+  expect(screen.getByRole("button", { name: "Upload 2 photos" })).toBeDisabled();
+
   fireEvent.change(screen.getByLabelText("Description for photo.jpg"), { target: { value: "Clean beard" } });
-  fireEvent.change(screen.getByLabelText("Category for photo.jpg"), { target: { value: "Beards" } });
+  const firstPicker = screen.getByRole("group", { name: "Categories for photo.jpg" });
+  fireEvent.click(within(firstPicker).getByRole("button", { name: "Beards" }));
+  // Categories already used in the gallery are offered.
+  fireEvent.click(await within(firstPicker).findByRole("button", { name: "Kids Cuts" }));
+
   fireEvent.change(screen.getByLabelText("Description for fade.jpg"), { target: { value: "Skin fade" } });
+  const secondPicker = screen.getByRole("group", { name: "Categories for fade.jpg" });
+  fireEvent.change(within(secondPicker).getByPlaceholderText("New category"), { target: { value: "Color" } });
+  fireEvent.click(within(secondPicker).getByRole("button", { name: "Add" }));
+  // A category added to one photo is offered for the others in the batch.
+  expect(within(firstPicker).getByRole("button", { name: "Color" })).toHaveAttribute("aria-pressed", "false");
+
   fireEvent.click(screen.getByRole("button", { name: "Upload 2 photos" }));
   await waitFor(() => expect(uploadGalleryBatch).toHaveBeenCalledWith([
-    expect.objectContaining({ file, alt: "Clean beard", category: "Beards" }),
-    expect.objectContaining({ file: second, alt: "Skin fade", category: "Fades" }),
+    expect.objectContaining({ file: first, alt: "Clean beard", categories: ["Beards", "Kids Cuts"] }),
+    expect.objectContaining({ file: second, alt: "Skin fade", categories: ["Color"] }),
   ], expect.any(Function)));
-  expect(await screen.findByRole("status")).toHaveTextContent("once the site redeploys");
-  expect(screen.getByRole("status")).toHaveTextContent("2 of 2 photos published");
+  expect(await screen.findByText("2 of 2 photos published.")).toBeInTheDocument();
 });
 
-it("an administrator creates a new category and reuses it for other photos in the batch", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery_admin"] } })));
-  vi.mocked(uploadGalleryBatch).mockResolvedValue(undefined);
-  render(<MemoryRouter><Admin /></MemoryRouter>);
-  const first = new File(["a"], "kid.jpg", { type: "image/jpeg" });
-  const second = new File(["b"], "kid2.jpg", { type: "image/jpeg" });
-  fireEvent.change(await screen.findByLabelText("Photo"), { target: { files: [first, second] } });
-  fireEvent.change(screen.getByLabelText("Description for kid.jpg"), { target: { value: "First cut" } });
-  fireEvent.change(screen.getByLabelText("Description for kid2.jpg"), { target: { value: "Little fade" } });
-  fireEvent.change(screen.getByLabelText("Category for kid.jpg"), { target: { value: "__new__" } });
-  const upload = screen.getByRole("button", { name: "Upload 2 photos" });
-  expect(upload).toBeDisabled();
-
-  const name = screen.getByLabelText("New category name for kid.jpg");
-  fireEvent.change(name, { target: { value: "../secret" } });
-  expect(screen.getByRole("alert")).toHaveTextContent("letters, numbers");
-  expect(upload).toBeDisabled();
-
-  fireEvent.change(name, { target: { value: "  Kids   Cuts " } });
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  const otherCategory = screen.getByLabelText("Category for kid2.jpg");
-  expect(within(otherCategory).getByRole("option", { name: "Kids Cuts" })).toBeInTheDocument();
-  fireEvent.change(otherCategory, { target: { value: "Kids Cuts" } });
-  fireEvent.click(upload);
-  await waitFor(() => expect(uploadGalleryBatch).toHaveBeenCalledWith([
-    expect.objectContaining({ file: first, category: "Kids Cuts" }),
-    expect.objectContaining({ file: second, category: "Kids Cuts" }),
-  ], expect.any(Function)));
-});
-
-it("a new category matching an existing one reuses the existing spelling", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery_admin"] } })));
-  vi.mocked(uploadGalleryBatch).mockResolvedValue(undefined);
-  render(<MemoryRouter><Admin /></MemoryRouter>);
-  const file = new File(["a"], "beard.jpg", { type: "image/jpeg" });
-  fireEvent.change(await screen.findByLabelText("Photo"), { target: { files: [file] } });
-  fireEvent.change(screen.getByLabelText("Description for beard.jpg"), { target: { value: "Lineup" } });
-  fireEvent.change(screen.getByLabelText("Category for beard.jpg"), { target: { value: "__new__" } });
-  fireEvent.change(screen.getByLabelText("New category name for beard.jpg"), { target: { value: "beards" } });
-  fireEvent.click(screen.getByRole("button", { name: "Upload 1 photo" }));
-  await waitFor(() => expect(uploadGalleryBatch).toHaveBeenCalledWith(
-    [expect.objectContaining({ category: "Beards" })], expect.any(Function)));
+it("shows the preview notice on non-production builds", async () => {
+  stubFetch(["gallery_admin"]);
+  renderWithProviders(<Admin />);
+  expect(await screen.findByRole("note")).toHaveTextContent("only affect the preview gallery");
 });

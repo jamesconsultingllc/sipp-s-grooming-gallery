@@ -2,63 +2,64 @@
 
 ## Gallery administration
 
-Visit `/admin` on the deployed Azure Static Web App to upload gallery photos. Access is
-restricted to the `gallery_admin` role; being signed in alone does not grant access.
-Select multiple JPEG, PNG, and WebP photos, add a description and category for each, and
-upload them in one action. Up to three photos upload at a time; each has its own progress
-and error state, and retrying a batch skips photos that were already published.
+Visit `/admin` on the deployed site to manage the gallery. Access is restricted to the
+`gallery_admin` role; being signed in alone does not grant access. Changes appear on the
+site immediately, with no redeploy.
+
+- **Upload**: select multiple JPEG, PNG or WebP photos, add a description and one or more
+  categories (up to 5) to each, and upload them together. Up to three upload at a time,
+  each with its own progress and error; retrying skips photos already published.
+- **Edit**: change a published photo's description and categories.
+- **Rotate**: turn a photo left or right.
+- **Remove**: delete a photo after confirming.
+- **Rename or merge a category**: rename a category on every photo at once; choosing an
+  existing category's name merges the two.
+
+Photos built into the site (`src/assets`) always show and aren't managed from `/admin`.
+Cropping is planned for a separate change.
 
 ### Categories
-
-Each photo is assigned an existing category or a new one via **New category...**. There
-are no category folders: every image's category is stored in its JSON sidecar
-(`src/images/<id>.jpg.json`), and the gallery's filter buttons are built from the default
-categories (Fades, Beards, Shop, Sipp, Design) plus any category used by an uploaded photo,
-sorted alphabetically. A new category appears after its first photo is published.
 
 Category names are 1-30 characters of letters, numbers, spaces, `&`, `'` or `-`, starting
 and ending with a letter or number. Extra spaces are collapsed, and a name matching an
 existing category apart from capitalization (for example `beards`) reuses the existing
-category. To rename or merge categories, edit the `category` value in the sidecar files.
+spelling. The gallery's filter buttons are the built-in categories (Fades, Beards, Shop,
+Sipp, Design) followed by every other category in use, alphabetically. A photo appears
+under each of its categories.
 
-### How uploads work
+### How it works
 
-1. The browser scales each photo so its longest side is at most 2560 px and re-encodes it
-   as JPEG (typically under 3 MB). Originals up to 50 MB are accepted.
-2. It sends the photo with its description and category to `POST /api/gallery-upload`, the
-   site's built-in API (`api/`, Node.js 22). The route requires the `gallery_admin` role.
+Photos live in a Cloudflare R2 bucket served publicly at `https://images.sippthesurgeon.com`:
+
+```
+production/gallery.json         list of photos (never cached)
+production/photos/<id>.jpg      photo files (cached for a year; names are never reused)
+preview/...                     the same layout for preview sites
+```
+
+1. The admin page scales each photo so its longest side is at most 2560 px and re-encodes
+   it as JPEG (typically under 3 MB). Originals up to 50 MB are accepted.
+2. It sends the photo with its description and categories to the site's built-in API
+   (`api/`, Node.js 22). Every `/api/*` route requires the `gallery_admin` role.
 3. The API decodes and re-encodes the image with `sharp` (rejecting anything that isn't a
-   real, non-animated JPEG, PNG or WebP, and stripping EXIF/location data), then commits the
-   image and its JSON sidecar to `src/images` in one commit through the GitHub API.
-4. The deploy workflow rebuilds the site, and both gallery views include the new photo,
-   typically 2-3 minutes after upload. A batch creates one commit per photo; the workflow
-   cancels superseded runs, so the batch appears together after the last photo.
+   real, non-animated JPEG, PNG or WebP, and stripping EXIF/location data), stores it in R2
+   and adds it to `gallery.json`. The list is saved with a conditional write, so
+   simultaneous changes are retried instead of overwriting each other.
+4. The gallery and homepage read `gallery.json` when they load. If it can't be loaded, the
+   built-in photos still show.
 
-There is no storage account or separate Function App. If GitHub is unavailable the photo
-is marked as failed in the admin page and can be retried. Concurrent uploads are retried
-without force-pushing.
+Rotating saves the turned image under a new file name (so the year-long cache never serves
+the old one) and deletes the old file. Removing takes the photo off the list first, so it
+disappears immediately, then deletes the file.
 
-### Removing photos
+### Production and preview
 
-The admin page's **Published photos** section lists every photo uploaded through `/admin`.
-**Remove** asks for confirmation, then `POST /api/gallery-delete` deletes the image and its
-sidecar from `src/images` in one commit. The photo disappears after the site redeploys.
-On a preview site, removal only changes the preview branch. Photos built into the gallery
-code (`src/assets`) aren't listed and can't be removed here.
-
-### Production and preview uploads
-
-- **Production** (pushes to `main`): photos are committed to `GALLERY_GITHUB_BRANCH`
-  (default `main`) and appear on the live site.
-- **Previews and pull requests**: photos are committed to `GALLERY_PREVIEW_BRANCH`
-  (default `gallery-preview-uploads`), which is created from `main` on first use. Never
-  merge that branch; delete it to discard test photos. The admin page shows a notice on
-  preview sites.
-
-Deployment uses the reusable
-[`jamesconsultingllc/swa-workflows`](https://github.com/jamesconsultingllc/swa-workflows)
-Free-plan workflow. It writes `api/environment.json`, marking only pushes to `main` as
-production. App settings can't decide this, because Static Web Apps copies production
+Only deployments of `main` read and write `production/`; every preview and pull request
+uses `preview/`, so testing never touches the live gallery. The admin page shows a notice
+on preview sites. The deploy workflow
+([`jamesconsultingllc/swa-workflows`](https://github.com/jamesconsultingllc/swa-workflows),
+Free plan) decides this by writing `api/environment.json` and setting
+`VITE_DEPLOY_ENVIRONMENT`; app settings can't, because Static Web Apps copies production
 settings into every preview.
 
 The workflow can also delete the least recently updated preview when all three Free-plan
@@ -77,34 +78,41 @@ settings, deployments still work; the preview limit and cleanup steps are skippe
 
 ### Setup
 
-1. **GitHub token.** Create a fine-grained personal access token with access to only this
-   repository and **Contents: Read and write**. Add these Static Web Apps application
-   settings (Settings → Environment variables):
+1. **R2 bucket.** In Cloudflare, create an R2 bucket (for example `sipp-gallery`).
+2. **Public address.** In the bucket's settings, add the custom domain
+   `images.sippthesurgeon.com` (Cloudflare creates the DNS record and certificate).
+3. **CORS.** Add a CORS policy allowing `GET` from any origin. The bucket only holds public
+   photos; nothing is uploaded from the browser.
+4. **Access key.** Create an R2 API token with **Object Read & Write** limited to this
+   bucket, then add these Static Web Apps application settings (Settings → Environment
+   variables):
 
    | Setting | Value |
    | --- | --- |
-   | `GALLERY_GITHUB_TOKEN` | The token |
-   | `GALLERY_GITHUB_REPOSITORY` | `jamesconsultingllc/sipp-s-grooming-gallery` |
-   | `GALLERY_GITHUB_BRANCH` | Optional; defaults to `main` |
-   | `GALLERY_PREVIEW_BRANCH` | Optional; defaults to `gallery-preview-uploads`, must differ |
+   | `R2_ACCOUNT_ID` | Cloudflare account ID (32 hex characters) |
+   | `R2_ACCESS_KEY_ID` | The token's access key ID |
+   | `R2_SECRET_ACCESS_KEY` | The token's secret access key |
+   | `R2_BUCKET` | Bucket name |
 
-   Never put the token in `VITE_*` variables, frontend code, or source control. Branch
-   protection on `main` must allow the token's owner to push directly. Rotate it before it
-   expires. The API trusts the signed-in user only through the managed Static Web Apps
-   proxy, so don't deploy it as a standalone Function App.
+   Never put these in `VITE_*` variables, frontend code, or source control. The API trusts
+   the signed-in user only through the managed Static Web Apps proxy, so don't deploy it
+   as a standalone Function App. To use a different public address, set
+   `VITE_GALLERY_IMAGES_URL` at build time.
 
-2. **Admin access.** Nobody gets the role automatically, including Azure owners. In the
+5. **Admin access.** Nobody gets the role automatically, including Azure owners. In the
    Static Web App's **Role management**, choose **Invite**, select the Microsoft provider,
    enter the person's Microsoft account email, and set role `gallery_admin` (role names
    allow only letters, numbers and `_`). Open the generated link while signed in to that
-   account, then visit `/admin`. Sign-in uses the built-in `/.auth/login/aad` provider.
-   Or with the Azure CLI:
+   account, then visit `/admin`. Or with the Azure CLI:
 
    ```sh
    az staticwebapp users invite -n <static-web-app-name> --authentication-provider AAD \
      --user-details <email> --roles gallery_admin --domain www.sippthesurgeon.com \
      --invitation-expiration-in-hours 24
    ```
+
+Photos are no longer stored in git, so consider enabling R2 bucket versioning or a
+periodic copy as a backup.
 
 ### Local checks
 

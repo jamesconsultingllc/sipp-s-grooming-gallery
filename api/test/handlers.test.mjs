@@ -1,0 +1,159 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import sharp from "sharp";
+import {
+  deploymentEnvironment, galleryDelete, galleryEdit, galleryRenameCategory, galleryRotate, galleryUpload, isAdmin, readUploadDetails,
+} from "../src/handlers.mjs";
+import { MAX_IMAGE_BYTES } from "../src/gallery.mjs";
+import { fakeR2, r2Env } from "./fake-r2.mjs";
+
+const admin = Buffer.from(JSON.stringify({ userRoles: ["gallery_admin"] })).toString("base64");
+const context = () => ({ log() {}, error() {} });
+const jpeg = (width = 30, height = 20) => sharp({ create: { width, height, channels: 3, background: "blue" } }).jpeg().toBuffer();
+
+function upload(body, { alt = "Sipp's skin fade", categories = ["Fades", "Kids & Teens"], headers = {} } = {}) {
+  return {
+    headers: new Headers({
+      "x-ms-client-principal": admin,
+      "content-type": "image/jpeg",
+      "x-gallery-alt": encodeURIComponent(alt),
+      "x-gallery-categories": encodeURIComponent(JSON.stringify(categories)),
+      ...headers,
+    }),
+    arrayBuffer: async () => body,
+  };
+}
+const json = (body, principal = admin) => ({
+  headers: new Headers(principal ? { "x-ms-client-principal": principal } : {}),
+  json: async () => body,
+});
+const setup = (environment = "production") => {
+  const r2 = fakeR2();
+  return { r2, options: { environment, env: r2Env, fetcher: r2.fetcher } };
+};
+
+test("only gallery administrators can change the gallery", async () => {
+  assert.equal(isAdmin(null), false);
+  assert.equal(isAdmin("malformed"), false);
+  assert.equal(isAdmin(Buffer.from(JSON.stringify({ userRoles: ["authenticated"] })).toString("base64")), false);
+  assert.equal(isAdmin(admin), true);
+  const { r2, options } = setup();
+  for (const handler of [galleryUpload, galleryEdit, galleryRotate, galleryDelete, galleryRenameCategory]) {
+    assert.equal((await handler(json({}, null), context(), options)).status, 403);
+  }
+  assert.deepEqual(r2.log, [], "nothing reaches storage");
+});
+
+test("upload details are validated", () => {
+  assert.deepEqual(readUploadDetails(upload(Buffer.alloc(1)).headers), { alt: "Sipp's skin fade", categories: ["Fades", "Kids & Teens"] });
+  for (const options of [{ alt: " " }, { alt: "a".repeat(161) }, { categories: [] }, { categories: ["../x"] }, { categories: "Fades" },
+    { headers: { "x-gallery-categories": "%E0%A4" } }, { categories: ["A", "B", "C", "D", "E", "F"] }]) {
+    assert.throws(() => readUploadDetails(upload(Buffer.alloc(1), options).headers), undefined, JSON.stringify(options));
+  }
+});
+
+test("an upload stores the photo and lists it immediately in this environment's folder", async () => {
+  for (const environment of ["production", "preview"]) {
+    const { r2, options } = setup(environment);
+    const response = await galleryUpload(upload(await jpeg()), context(), options);
+    assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+    const { photo } = response.jsonBody;
+    assert.equal(response.jsonBody.environment, environment);
+    assert.match(photo.id, /^[0-9a-f-]{36}$/);
+    assert.equal(photo.file, `photos/${photo.id}.jpg`);
+    assert.deepEqual([photo.width, photo.height, photo.categories], [30, 20, ["Fades", "Kids & Teens"]]);
+    assert.ok(r2.objects.has(`${environment}/${photo.file}`));
+    assert.deepEqual(r2.list(environment).photos, [photo]);
+    const other = environment === "production" ? "preview" : "production";
+    assert.ok(![...r2.objects.keys()].some((key) => key.startsWith(`${other}/`)), "the other environment is untouched");
+  }
+});
+
+test("bad or oversized images are rejected before anything is stored", async () => {
+  const { r2, options } = setup();
+  const statuses = [];
+  for (const request of [
+    upload(Buffer.from("not an image")),
+    upload(await jpeg(), { headers: { "content-type": "image/svg+xml" } }),
+    upload(Buffer.alloc(0)),
+    upload(Buffer.alloc(1), { headers: { "content-length": String(MAX_IMAGE_BYTES + 1) } }),
+    upload(Buffer.alloc(MAX_IMAGE_BYTES + 1)),
+    upload(await jpeg(), { categories: [] }),
+  ]) statuses.push((await galleryUpload(request, context(), options)).status);
+  assert.deepEqual(statuses, [400, 400, 413, 413, 413, 400]);
+  assert.deepEqual(r2.log, []);
+});
+
+test("three uploads at once are all listed", async () => {
+  const { r2, options } = setup();
+  const responses = await Promise.all([1, 2, 3].map(async () => galleryUpload(upload(await jpeg()), context(), options)));
+  assert.deepEqual(responses.map((r) => r.status), [200, 200, 200]);
+  assert.equal(r2.list("production").photos.length, 3);
+});
+
+test("editing changes the description and categories", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg()), context(), options)).jsonBody;
+  const edited = await galleryEdit(json({ id: photo.id, alt: "Clean lineup", categories: ["beards", "Design"] }), context(), options);
+  assert.equal(edited.status, 200, JSON.stringify(edited.jsonBody));
+  assert.deepEqual(r2.list("production").photos[0].categories, ["beards", "Design"]);
+  assert.equal(r2.list("production").photos[0].alt, "Clean lineup");
+  assert.equal((await galleryEdit(json({ id: photo.id, alt: "", categories: ["Fades"] }), context(), options)).status, 400);
+  assert.equal((await galleryEdit(json({ id: "../gallery", alt: "x", categories: ["Fades"] }), context(), options)).status, 400);
+  assert.equal((await galleryEdit(json({ id: "f622fa81-1635-4a5f-8c27-7de8c208ef88", alt: "x", categories: ["Fades"] }), context(), options)).status, 404);
+});
+
+test("rotating replaces the file under a new name and deletes the old one", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;
+  const rotated = await galleryRotate(json({ id: photo.id, degrees: 90 }), context(), options);
+  assert.equal(rotated.status, 200, JSON.stringify(rotated.jsonBody));
+  const next = rotated.jsonBody.photo;
+  assert.notEqual(next.file, photo.file);
+  assert.deepEqual([next.width, next.height], [20, 30]);
+  assert.ok(r2.objects.has(`production/${next.file}`));
+  assert.ok(!r2.objects.has(`production/${photo.file}`));
+  const stored = await sharp(r2.objects.get(`production/${next.file}`).body).metadata();
+  assert.deepEqual([stored.width, stored.height], [20, 30]);
+  assert.equal((await galleryRotate(json({ id: photo.id, degrees: 45 }), context(), options)).status, 400);
+});
+
+test("removing takes the photo off the list and deletes its file", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg()), context(), options)).jsonBody;
+  const removed = await galleryDelete(json({ id: photo.id }), context(), options);
+  assert.equal(removed.status, 200, JSON.stringify(removed.jsonBody));
+  assert.deepEqual(r2.list("production").photos, []);
+  assert.ok(!r2.objects.has(`production/${photo.file}`));
+  assert.equal((await galleryDelete(json({ id: photo.id }), context(), options)).status, 404);
+});
+
+test("renaming a category updates every photo, merging duplicates", async () => {
+  const { r2, options } = setup();
+  await galleryUpload(upload(await jpeg(), { categories: ["Kids Cuts", "Fades"] }), context(), options);
+  await galleryUpload(upload(await jpeg(), { categories: ["Kids"] }), context(), options);
+  await galleryUpload(upload(await jpeg(), { categories: ["kids cuts", "Kids"] }), context(), options);
+  const response = await galleryRenameCategory(json({ from: "Kids Cuts", to: "kids" }), context(), options);
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  assert.deepEqual([response.jsonBody.changed, response.jsonBody.category], [2, "Kids"]);
+  assert.deepEqual(r2.list("production").photos.map((p) => p.categories), [["Kids"], ["Kids"], ["Kids", "Fades"]]);
+  assert.equal((await galleryRenameCategory(json({ from: "Nope", to: "X" }), context(), options)).status, 404);
+});
+
+test("missing settings and storage outages return safe errors", async () => {
+  const missing = await galleryEdit(json({ id: "x" }), context(), { environment: "production", env: {}, fetcher: fakeR2().fetcher });
+  assert.equal(missing.status, 500);
+  assert.match(missing.jsonBody.error, /isn't configured/);
+  const down = fakeR2({ failWith: 503 });
+  const failed = await galleryUpload(upload(await jpeg()), context(), { environment: "production", env: r2Env, fetcher: down.fetcher });
+  assert.equal(failed.status, 502);
+  assert.doesNotMatch(failed.jsonBody.error, /R2|503|key/i);
+});
+
+test("only an explicit production marker uses the live folder", () => {
+  assert.equal(deploymentEnvironment(() => '{"environment":"production"}'), "production");
+  for (const content of ['{"environment":"preview"}', '{"environment":"Production"}', "{}", "not json"]) {
+    assert.equal(deploymentEnvironment(() => content), "preview");
+  }
+  assert.equal(deploymentEnvironment(() => { throw new Error("ENOENT"); }), "preview");
+});

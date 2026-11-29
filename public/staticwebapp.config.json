@@ -1,16 +1,39 @@
 {
-  "platform": { "apiRuntime": "node:22" },
+  "platform": {
+    "apiRuntime": "node:22"
+  },
   "routes": [
-    { "route": "/admin", "allowedRoles": ["gallery_admin"] },
-    { "route": "/admin/*", "allowedRoles": ["gallery_admin"] },
-    { "route": "/api/gallery-upload", "allowedRoles": ["gallery_admin"] },
-    { "route": "/api/gallery-delete", "allowedRoles": ["gallery_admin"] }
+    {
+      "route": "/admin",
+      "allowedRoles": [
+        "gallery_admin"
+      ]
+    },
+    {
+      "route": "/admin/*",
+      "allowedRoles": [
+        "gallery_admin"
+      ]
+    },
+    {
+      "route": "/api/*",
+      "allowedRoles": [
+        "gallery_admin"
+      ]
+    }
   ],
   "navigationFallback": {
     "rewrite": "/index.html",
-    "exclude": ["/api/*", "/.auth/*", "/*.{jpg,jpeg,png,webp,svg,js,css,json,ico}"]
+    "exclude": [
+      "/api/*",
+      "/.auth/*",
+      "/*.{jpg,jpeg,png,webp,svg,js,css,json,ico}"
+    ]
   },
   "responseOverrides": {
-    "401": { "redirect": "/.auth/login/aad?post_login_redirect_uri=/admin", "statusCode": 302 }
+    "401": {
+      "redirect": "/.auth/login/aad?post_login_redirect_uri=/admin",
+      "statusCode": 302
+    }
   }
 }

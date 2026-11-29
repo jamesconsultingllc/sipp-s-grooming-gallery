@@ -1,18 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import CategoryPicker from "@/components/admin/CategoryPicker";
 import PublishedPhotos from "@/components/admin/PublishedPhotos";
+import { galleryEnvironment, galleryPhotosQueryKey, useGalleryPhotos } from "@/lib/gallery-photos";
 import {
-  galleryCategories, isValidGalleryCategory, maxCategoryLength, mergeGalleryCategories,
-  normalizeGalleryCategory, uploadGalleryBatch, type GalleryUploadItem,
+  galleryCategoriesFor, maxDescriptionLength, mergeGalleryCategories, uploadGalleryBatch, type GalleryUploadItem,
 } from "@/lib/gallery-uploads";
-
-const newCategoryOption = "__new__";
-
-type AdminUploadItem = GalleryUploadItem & { creatingCategory: boolean };
 
 const sessionSchema = z.object({
   clientPrincipal: z.object({ userRoles: z.array(z.string()) }).nullable(),
@@ -20,7 +18,9 @@ const sessionSchema = z.object({
 
 const Admin = () => {
   const [access, setAccess] = useState<"loading" | "allowed" | "denied">("loading");
-  const [items, setItems] = useState<AdminUploadItem[]>([]);
+  const [items, setItems] = useState<GalleryUploadItem[]>([]);
+  const queryClient = useQueryClient();
+  const photos = useGalleryPhotos();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -42,12 +42,11 @@ const Admin = () => {
     return () => controller.abort();
   }, []);
 
-  // Categories typed in this session are offered to the other photos before they are published.
-  const newCategories = items
-    .map((item) => normalizeGalleryCategory(item.category, galleryCategories))
-    .filter(isValidGalleryCategory);
-  const categoryOptions = mergeGalleryCategories(galleryCategories, newCategories);
-  const categoryFor = (item: AdminUploadItem) => normalizeGalleryCategory(item.category, categoryOptions);
+  // Existing categories, plus categories added to other photos in this batch.
+  const categoryOptions = mergeGalleryCategories(
+    galleryCategoriesFor(photos.data ?? []),
+    items.flatMap((item) => item.categories),
+  );
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,38 +54,33 @@ const Admin = () => {
     setBusy(true);
     setError("");
     try {
-      await uploadGalleryBatch(items.map((item) => ({ ...item, category: categoryFor(item) })), (id, status, error) => {
+      await uploadGalleryBatch(items, (id, status, error) => {
         setItems((current) => current.map((item) => item.id === id ? { ...item, status, error } : item));
       });
     } catch (error) {
       setError(error instanceof Error ? error.message : "Upload failed.");
     } finally {
       setBusy(false);
+      void queryClient.invalidateQueries({ queryKey: galleryPhotosQueryKey });
     }
   }
 
-  function updateItem(id: string, changes: Partial<AdminUploadItem>) {
+  function updateItem(id: string, changes: Partial<GalleryUploadItem>) {
     setItems((current) => current.map((item) => item.id === id ? { ...item, ...changes } : item));
-  }
-
-  function selectCategory(id: string, value: string) {
-    updateItem(id, value === newCategoryOption
-      ? { creatingCategory: true, category: "" }
-      : { creatingCategory: false, category: value });
   }
 
   const remaining = items.filter((item) => item.status !== "uploaded");
   const uploadedCount = items.length - remaining.length;
-  const incomplete = remaining.some((item) => !item.alt.trim() || !isValidGalleryCategory(categoryFor(item)));
+  const incomplete = remaining.some((item) => !item.alt.trim() || item.categories.length === 0);
 
   return (
     <main className="min-h-screen bg-background px-6 py-16">
       <div className="mx-auto max-w-xl space-y-8">
         <Link to="/" className="text-primary">Back to home</Link>
         <h1 className="font-display text-4xl font-bold">Gallery Admin</h1>
-        {import.meta.env.VITE_DEPLOY_ENVIRONMENT !== "production" && (
+        {galleryEnvironment !== "production" && (
           <p role="note" className="rounded-md border border-primary/40 p-4 text-sm">
-            Preview site: photos uploaded here are published to a test branch, not the live gallery.
+            Preview site: changes made here only affect the preview gallery, not the live site.
           </p>
         )}
         {error && <p role="alert" className="text-destructive">{error}</p>}
@@ -99,16 +93,15 @@ const Admin = () => {
         )}
         {access === "allowed" && (
           <>
-            <p className="text-muted-foreground">Select multiple JPEG, PNG, or WebP photos. Large photos are resized automatically. Add a description and choose or create a category for each photo, then upload them together.</p>
+            <p className="text-muted-foreground">Select multiple JPEG, PNG, or WebP photos. Large photos are resized automatically. Add a description and one or more categories for each photo, then upload them together. Published photos appear on the site right away.</p>
             <form onSubmit={submit} className="space-y-6">
               <fieldset disabled={busy} className="space-y-6">
                 <div className="space-y-2">
                   <Label htmlFor="photo">Photo</Label>
                   <Input id="photo" type="file" accept="image/jpeg,image/png,image/webp" multiple
                     onChange={(event) => {
-                      const selected = Array.from(event.target.files ?? []).map((file): AdminUploadItem => ({
-                        id: crypto.randomUUID(), file, alt: "", category: galleryCategories[0],
-                        creatingCategory: false, status: "pending",
+                      const selected = Array.from(event.target.files ?? []).map((file): GalleryUploadItem => ({
+                        id: crypto.randomUUID(), file, alt: "", categories: [], status: "pending",
                       }));
                       setItems((current) => [...current, ...selected]);
                       event.target.value = "";
@@ -120,29 +113,11 @@ const Admin = () => {
                     <Label htmlFor={`description-${item.id}`}>Description for {item.file.name}</Label>
                     <Input id={`description-${item.id}`} value={item.alt}
                       onChange={(event) => updateItem(item.id, { alt: event.target.value })}
-                      disabled={item.status === "uploaded"} required maxLength={160} placeholder="Precision skin fade" />
-                    <Label htmlFor={`category-${item.id}`}>Category for {item.file.name}</Label>
-                    <select id={`category-${item.id}`} value={item.creatingCategory ? newCategoryOption : item.category}
-                      disabled={item.status === "uploaded"} onChange={(event) => selectCategory(item.id, event.target.value)}
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
-                      {categoryOptions.map((category) => <option key={category}>{category}</option>)}
-                      <option value={newCategoryOption}>New category...</option>
-                    </select>
-                    {item.creatingCategory && (
-                      <>
-                        <Label htmlFor={`new-category-${item.id}`}>New category name for {item.file.name}</Label>
-                        <Input id={`new-category-${item.id}`} value={item.category}
-                          onChange={(event) => updateItem(item.id, { category: event.target.value })}
-                          disabled={item.status === "uploaded"} required maxLength={maxCategoryLength} placeholder="Kids Cuts" />
-                        {item.category.trim() && !isValidGalleryCategory(categoryFor(item)) && (
-                          <p role="alert" className="text-destructive">
-                            Use up to {maxCategoryLength} letters, numbers, spaces, &amp;, &apos; or -.
-                          </p>
-                        )}
-                      </>
-                    )}
+                      disabled={item.status === "uploaded"} required maxLength={maxDescriptionLength} placeholder="Precision skin fade" />
+                    <CategoryPicker label={`Categories for ${item.file.name}`} value={item.categories} options={categoryOptions}
+                      disabled={item.status === "uploaded"} onChange={(categories) => updateItem(item.id, { categories })} />
                     {item.status === "uploading" && <p>Uploading...</p>}
-                    {item.status === "uploaded" && <p>Published. It appears in the gallery once the site redeploys, usually within a few minutes.</p>}
+                    {item.status === "uploaded" && <p>Published. It's in the gallery now.</p>}
                     {item.error && <p role="alert" className="text-destructive">{item.error}</p>}
                     <Button type="button" variant="outline"
                       onClick={() => setItems((current) => current.filter((entry) => entry.id !== item.id))}>
@@ -157,7 +132,7 @@ const Admin = () => {
             </form>
             {!!items.length && (
               <p role="status">
-                {uploadedCount} of {items.length} photos published. They appear in the gallery once the site redeploys.
+                {uploadedCount} of {items.length} photos published.
                 {!busy && items.some((item) => item.status === "failed") && " Fix the errors and upload again to retry only unsuccessful photos."}
               </p>
             )}

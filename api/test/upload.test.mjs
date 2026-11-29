@@ -21,7 +21,7 @@ test("only a gallery administrator may request upload credentials", async () => 
   assert.equal(isAdmin(null), false);
   assert.equal(isAdmin("malformed"), false);
   assert.equal(isAdmin(Buffer.from(JSON.stringify({ userRoles: ["authenticated"] })).toString("base64")), false);
-  assert.equal(isAdmin(Buffer.from(JSON.stringify({ userRoles: ["gallery-admin"] })).toString("base64")), true);
+  assert.equal(isAdmin(Buffer.from(JSON.stringify({ userRoles: ["gallery_admin"] })).toString("base64")), true);
   const response = await galleryUpload({ headers: new Headers(), json: () => { throw new Error("must not read"); } }, {});
   assert.equal(response.status, 403);
 });
@@ -31,7 +31,7 @@ test("administrator upload ticket is create-only, short-lived, and not cached", 
   process.env.GALLERY_STORAGE_CONNECTION_STRING =
     `DefaultEndpointsProtocol=https;AccountName=testgallery;AccountKey=${Buffer.alloc(32, 1).toString("base64")};EndpointSuffix=core.windows.net`;
   try {
-    const principal = Buffer.from(JSON.stringify({ userRoles: ["gallery-admin"] })).toString("base64");
+    const principal = Buffer.from(JSON.stringify({ userRoles: ["gallery_admin"] })).toString("base64");
     const response = await galleryUpload({
       headers: new Headers({ "x-ms-client-principal": principal }),
       json: async () => valid,

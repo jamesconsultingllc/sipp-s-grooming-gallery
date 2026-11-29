@@ -19,7 +19,7 @@ it("does not expose upload controls to non-administrators", async () => {
 });
 
 it("an administrator selects multiple photos and supplies their descriptions and categories", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery-admin"] } })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery_admin"] } })));
   vi.mocked(uploadGalleryBatch).mockImplementation(async (items, onUpdate) => {
     items.forEach((item) => onUpdate(item.id, "uploaded"));
   });
@@ -42,7 +42,7 @@ it("an administrator selects multiple photos and supplies their descriptions and
 });
 
 it("an administrator creates a new category and reuses it for other photos in the batch", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery-admin"] } })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery_admin"] } })));
   vi.mocked(uploadGalleryBatch).mockResolvedValue(undefined);
   render(<MemoryRouter><Admin /></MemoryRouter>);
   const first = new File(["a"], "kid.jpg", { type: "image/jpeg" });
@@ -72,7 +72,7 @@ it("an administrator creates a new category and reuses it for other photos in th
 });
 
 it("a new category matching an existing one reuses the existing spelling", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery-admin"] } })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ clientPrincipal: { userRoles: ["gallery_admin"] } })));
   vi.mocked(uploadGalleryBatch).mockResolvedValue(undefined);
   render(<MemoryRouter><Admin /></MemoryRouter>);
   const file = new File(["a"], "beard.jpg", { type: "image/jpeg" });

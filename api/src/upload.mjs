@@ -17,7 +17,7 @@ export function isAdmin(header) {
   if (!header) return false;
   try {
     const principal = JSON.parse(Buffer.from(header, "base64").toString("utf8"));
-    return Array.isArray(principal.userRoles) && principal.userRoles.includes("gallery-admin");
+    return Array.isArray(principal.userRoles) && principal.userRoles.includes("gallery_admin");
   } catch {
     return false;
   }

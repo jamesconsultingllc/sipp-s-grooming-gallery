@@ -30,7 +30,7 @@ const Admin = () => {
         const response = await fetch("/.auth/me", { signal: controller.signal });
         if (!response.ok) throw new Error("Unable to check your administrator session.");
         const session = sessionSchema.parse(await response.json());
-        setAccess(session.clientPrincipal?.userRoles.includes("gallery-admin") ? "allowed" : "denied");
+        setAccess(session.clientPrincipal?.userRoles.includes("gallery_admin") ? "allowed" : "denied");
       } catch (error) {
         if (controller.signal.aborted) return;
         setError("Unable to check your administrator session. Sign in on the deployed site.");
@@ -87,7 +87,7 @@ const Admin = () => {
         {access === "loading" && <p role="status">Checking administrator access...</p>}
         {access === "denied" && (
           <div className="space-y-4">
-            <p>Sign in with an account assigned the gallery-admin role to upload photos.</p>
+            <p>Sign in with an account assigned the gallery_admin role to upload photos.</p>
             <a className="text-primary underline" href="/.auth/login/aad?post_login_redirect_uri=/admin">Sign in</a>
           </div>
         )}

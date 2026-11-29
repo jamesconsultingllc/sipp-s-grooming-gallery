@@ -3,7 +3,7 @@
 ## Gallery administration
 
 Visit `/admin` on the deployed Azure Static Web App to upload gallery photos. Access is
-restricted to the `gallery-admin` role; being signed in alone does not grant access.
+restricted to the `gallery_admin` role; being signed in alone does not grant access.
 Select multiple JPEG, PNG, and WebP images up to 10 MB each, add a description and
 category for each, and upload them in one action. Up to three transfers run concurrently;
 each photo has its own progress/error state. Retrying a batch skips successful uploads.
@@ -50,9 +50,18 @@ Static Web Apps functions support HTTP triggers only.
    `VITE_*` variables, frontend code, or source control. The API must stay behind the
    **managed Static Web Apps proxy**: do not deploy it as a publicly accessible standalone
    function, since its identity header is trusted only through that proxy.
-3. In the Static Web App's **Role management**, invite the owner's Microsoft Entra ID
-   account with role `gallery-admin`. Redeem the invitation and sign in at `/admin`.
-   Sign-in uses the built-in `/.auth/login/aad` provider.
+3. Grant admin access. Nobody gets the role automatically, including Azure owners. In the
+   Static Web App's **Role management**, choose **Invite**, select the Microsoft provider,
+   enter the person's Microsoft account email, and set role `gallery_admin` (role names
+   allow only letters, numbers and `_`). Open the generated link while signed in to that
+   account, then visit `/admin`. Sign-in uses the built-in `/.auth/login/aad` provider.
+   Or with the Azure CLI:
+
+   ```sh
+   az staticwebapp users invite -n <static-web-app-name> --authentication-provider AAD \
+     --user-details <email> --roles gallery_admin --domain www.sippthesurgeon.com \
+     --invitation-expiration-in-hours 24
+   ```
 4. Create a separate Azure Functions v4 app using Node.js 22 on a plan supporting
    polling Blob triggers (for example classic Consumption or Premium, **not Flex
    Consumption**). Configure its host storage setting `AzureWebJobsStorage`, plus:

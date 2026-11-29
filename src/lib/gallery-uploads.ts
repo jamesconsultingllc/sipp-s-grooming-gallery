@@ -1,10 +1,15 @@
 import { z } from "zod";
 
 export const defaultGalleryCategories = ["Fades", "Beards", "Shop", "Sipp", "Design"];
+/** Largest photo the API accepts, after shrinking in the browser. */
 export const maxImageBytes = 10 * 1024 * 1024;
+/** Largest original photo the browser will try to shrink. */
+export const maxOriginalBytes = 50 * 1024 * 1024;
+/** Photos are scaled so their longest side is at most this many pixels. */
+export const maxImageEdge = 2560;
 export const imageTypes = ["image/jpeg", "image/png", "image/webp"];
 export const maxCategoryLength = 30;
-// Keep in sync with api/src/upload.mjs and gallery-worker/src/publish.mjs.
+// Keep in sync with api/src/gallery.mjs.
 const categoryPattern = /^[A-Za-z0-9](?:[A-Za-z0-9 &'-]{0,28}[A-Za-z0-9])?$/;
 
 export function isValidGalleryCategory(value: string) {
@@ -54,40 +59,82 @@ export const galleryCategories = [
   ...knownCategories.slice(defaultGalleryCategories.length).sort((a, b) => a.localeCompare(b)),
 ];
 
-const uploadSchema = z.object({
-  uploadUrl: z.string().url().refine((url) => new URL(url).protocol === "https:"),
-  blobName: z.string(),
-  alt: z.string(),
-  category: categorySchema,
+const publishedSchema = z.object({
+  path: z.string(),
+  branch: z.string(),
+  commit: z.string(),
+  environment: z.enum(["production", "preview"]),
 });
+export type PublishedPhoto = z.infer<typeof publishedSchema>;
 
-export async function uploadGalleryImage(file: File, alt: string, category: string) {
+/** Scales a photo to at most maxImageEdge pixels and re-encodes it as JPEG, dropping EXIF data. */
+export async function shrinkImage(file: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(file); // applies the photo's EXIF orientation
+  try {
+    const scale = Math.min(1, maxImageEdge / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas is unavailable.");
+    context.fillStyle = "#ffffff"; // JPEG has no transparency
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    if (!blob) throw new Error("The photo could not be encoded.");
+    return blob;
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function errorMessage(response: Response, fallback: string) {
+  try {
+    const body = await response.json();
+    return typeof body?.error === "string" ? body.error : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function uploadGalleryImage(
+  file: File,
+  alt: string,
+  category: string,
+  prepare: (file: File) => Promise<Blob> = shrinkImage,
+): Promise<PublishedPhoto> {
   const details = metadataSchema.parse({ alt, category });
-  if (!imageTypes.includes(file.type) || !file.size || file.size > maxImageBytes) {
-    throw new Error("Choose a JPEG, PNG, or WebP image up to 10 MB.");
+  if (!imageTypes.includes(file.type) || !file.size || file.size > maxOriginalBytes) {
+    throw new Error("Choose a JPEG, PNG, or WebP image up to 50 MB.");
+  }
+  let photo: Blob;
+  try {
+    photo = await prepare(file);
+  } catch {
+    throw new Error("This photo couldn't be read. Try saving it as a JPEG and uploading again.");
+  }
+  if (!photo.size || photo.size > maxImageBytes) {
+    throw new Error("This photo is still larger than 10 MB after shrinking. Try a smaller photo.");
   }
   const response = await fetch("/api/gallery-upload", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ contentType: file.type, size: file.size, ...details }),
-  });
-  if (!response.ok || response.redirected) {
-    throw new Error(response.status === 401 || response.status === 403 || response.redirected
-      ? "Your administrator session has expired. Sign in again."
-      : "Unable to start the upload. Please try again or contact the site administrator.");
-  }
-  const ticket = uploadSchema.parse(await response.json());
-  const uploaded = await fetch(ticket.uploadUrl, {
-    method: "PUT",
     headers: {
-      "Content-Type": file.type,
-      "x-ms-blob-type": "BlockBlob",
-      "x-ms-meta-alt": encodeURIComponent(ticket.alt),
-      "x-ms-meta-category": encodeURIComponent(ticket.category),
+      "Content-Type": photo.type || file.type,
+      "x-gallery-alt": encodeURIComponent(details.alt),
+      "x-gallery-category": encodeURIComponent(details.category),
     },
-    body: file,
+    body: photo,
   });
-  if (!uploaded.ok) throw new Error("The storage upload failed. Please try again or contact the site administrator.");
+  if (response.status === 401 || response.status === 403 || response.redirected) {
+    throw new Error("Your administrator session has expired. Sign in again.");
+  }
+  if (response.status === 400 || response.status === 413) {
+    throw new Error(await errorMessage(response, "The photo was rejected. Try a different photo."));
+  }
+  if (!response.ok) {
+    throw new Error(await errorMessage(response, "Publishing the photo failed. Please try again."));
+  }
+  return publishedSchema.parse(await response.json());
 }
 
 export type GalleryUploadItem = {
@@ -102,6 +149,7 @@ export type GalleryUploadItem = {
 export async function uploadGalleryBatch(
   items: GalleryUploadItem[],
   onUpdate: (id: string, status: GalleryUploadItem["status"], error?: string) => void,
+  upload: (file: File, alt: string, category: string) => Promise<unknown> = uploadGalleryImage,
 ) {
   const queue = items.filter((item) => item.status !== "uploaded");
   async function uploadNext() {
@@ -109,7 +157,7 @@ export async function uploadGalleryBatch(
     while ((item = queue.shift())) {
       onUpdate(item.id, "uploading");
       try {
-        await uploadGalleryImage(item.file, item.alt, item.category);
+        await upload(item.file, item.alt, item.category);
         onUpdate(item.id, "uploaded");
       } catch (error) {
         onUpdate(item.id, "failed", error instanceof Error ? error.message : "Upload failed.");

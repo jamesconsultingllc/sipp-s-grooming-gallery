@@ -14,7 +14,13 @@ on:
 permissions:
   contents: read
   pull-requests: write # preview URL comments
-  id-token: write # Azure OIDC login for preview storage CORS and cleanup
+  id-token: write # Azure OIDC login for the preview limit and cleanup
+
+# Each admin upload is its own commit. Cancelling the older run means the newest commit, which
+# contains every photo so far, is the one that deploys; an older run can't finish last.
+concurrency:
+  group: swa-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   swa:
@@ -22,13 +28,11 @@ jobs:
     with:
       api-location: api
       output-location: dist
-      # Tells the upload API whether uploads go to the production/ or preview/ folder.
+      # Tells the upload API whether photos go to main or the preview test branch.
       environment-marker-file: api/environment.json
       static-web-app-name: ${{ vars.AZURE_STATIC_WEB_APP_NAME }}
       resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
       preview-limit-policy: delete-oldest
-      storage-account: ${{ vars.GALLERY_STORAGE_ACCOUNT }}
-      cors-allowed-headers: content-type,x-ms-blob-type,x-ms-meta-alt,x-ms-meta-category
     secrets:
       static-web-apps-token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_THANKFUL_DUNE_01713DB10 }}
       azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}

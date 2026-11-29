@@ -1,66 +1,69 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { maxImageBytes, uploadGalleryImage, uploadGalleryBatch, type GalleryUploadItem } from "./gallery-uploads";
+import {
+  maxImageBytes, maxOriginalBytes, uploadGalleryImage, uploadGalleryBatch, type GalleryUploadItem,
+} from "./gallery-uploads";
 
 afterEach(() => vi.unstubAllGlobals());
 
+const published = (environment = "production") =>
+  Response.json({ path: "src/images/abc.jpg", branch: "main", commit: "c1", environment });
+const shrunk = new Blob(["small"], { type: "image/jpeg" });
+const prepare = vi.fn(async () => shrunk);
+
 describe("gallery image uploads", () => {
-  const file = () => new File(["photo"], "fade.jpg", { type: "image/jpeg" });
-  it("uploads directly to storage with gallery metadata", async () => {
-    const fetcher = vi.fn()
-      .mockResolvedValueOnce(Response.json({
-        uploadUrl: "https://gallery.blob.core.windows.net/gallery-uploads/photo.jpg?sig=test",
-        blobName: "photo.jpg", alt: "Precision fade", category: "Fades",
-      }))
-      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+  const file = (type = "image/jpeg") => new File(["photo"], "fade.jpg", { type });
+
+  it("sends the shrunk photo with its description and category to the API", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(published());
     vi.stubGlobal("fetch", fetcher);
-    const photo = file();
-    await uploadGalleryImage(photo, " Precision fade ", "Fades");
-    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
-      contentType: "image/jpeg", size: photo.size, alt: "Precision fade", category: "Fades",
+    const original = file("image/png");
+    const result = await uploadGalleryImage(original, " Precision fade ", "Kids & Teens", prepare);
+    expect(prepare).toHaveBeenCalledWith(original);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, options] = fetcher.mock.calls[0];
+    expect(url).toBe("/api/gallery-upload");
+    expect(options).toMatchObject({
+      method: "POST",
+      body: shrunk,
+      headers: {
+        "Content-Type": "image/jpeg",
+        "x-gallery-alt": "Precision%20fade",
+        "x-gallery-category": "Kids%20%26%20Teens",
+      },
     });
-    expect(fetcher.mock.calls[1][1]).toMatchObject({
-      method: "PUT", body: photo,
-      headers: { "x-ms-blob-type": "BlockBlob", "x-ms-meta-alt": "Precision%20fade", "x-ms-meta-category": "Fades" },
-    });
+    expect(result).toEqual({ path: "src/images/abc.jpg", branch: "main", commit: "c1", environment: "production" });
   });
 
-  it("rejects invalid files before requesting upload credentials", async () => {
+  it("rejects invalid input before sending anything", async () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
-    await expect(uploadGalleryImage(new File(["svg"], "image.svg", { type: "image/svg+xml" }), "Photo", "Fades")).rejects.toThrow("JPEG");
-    const oversized = file();
-    Object.defineProperty(oversized, "size", { value: maxImageBytes + 1 });
-    await expect(uploadGalleryImage(oversized, "Photo", "Fades")).rejects.toThrow("10 MB");
-    await expect(uploadGalleryImage(file(), " ", "Fades")).rejects.toThrow();
+    await expect(uploadGalleryImage(file("image/svg+xml"), "Photo", "Fades", prepare)).rejects.toThrow("JPEG");
+    const huge = file();
+    Object.defineProperty(huge, "size", { value: maxOriginalBytes + 1 });
+    await expect(uploadGalleryImage(huge, "Photo", "Fades", prepare)).rejects.toThrow("50 MB");
+    await expect(uploadGalleryImage(file(), " ", "Fades", prepare)).rejects.toThrow();
     for (const category of ["", "../outside", "-Fades", "a".repeat(31), "Kids/Cuts"]) {
-      await expect(uploadGalleryImage(file(), "Photo", category)).rejects.toThrow();
+      await expect(uploadGalleryImage(file(), "Photo", category, prepare)).rejects.toThrow();
     }
+    await expect(uploadGalleryImage(file(), "Photo", "Fades", async () => { throw new Error("decode"); }))
+      .rejects.toThrow("couldn't be read");
+    const stillLarge = new Blob(["x"], { type: "image/jpeg" });
+    Object.defineProperty(stillLarge, "size", { value: maxImageBytes + 1 });
+    await expect(uploadGalleryImage(file(), "Photo", "Fades", async () => stillLarge)).rejects.toThrow("10 MB");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("sends a newly created category to storage URL-encoded", async () => {
+  it("reports expired sessions, rejected photos and publishing failures", async () => {
     const fetcher = vi.fn()
-      .mockResolvedValueOnce(Response.json({
-        uploadUrl: "https://gallery.blob.core.windows.net/gallery-uploads/photo.jpg?sig=test",
-        blobName: "photo.jpg", alt: "First cut", category: "Kids & Teens",
-      }))
-      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ error: "Only non-animated JPEG, PNG, and WebP images are supported." }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ error: "Publishing the photo failed. Please try again." }, { status: 502 }))
+      .mockResolvedValueOnce(new Response("gateway timeout", { status: 504 }));
     vi.stubGlobal("fetch", fetcher);
-    await uploadGalleryImage(file(), "First cut", "Kids & Teens");
-    expect(JSON.parse(fetcher.mock.calls[0][1].body).category).toBe("Kids & Teens");
-    expect(fetcher.mock.calls[1][1].headers["x-ms-meta-category"]).toBe("Kids%20%26%20Teens");
-  });
-
-  it("surfaces expired sessions and storage failures rather than reporting success", async () => {
-    const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 403 }));
-    vi.stubGlobal("fetch", fetcher);
-    await expect(uploadGalleryImage(file(), "Photo", "Fades")).rejects.toThrow("Sign in again");
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    fetcher.mockResolvedValueOnce(Response.json({
-      uploadUrl: "https://gallery.blob.core.windows.net/gallery-uploads/photo.jpg",
-      blobName: "photo.jpg", alt: "Photo", category: "Fades",
-    })).mockResolvedValueOnce(new Response(null, { status: 500 }));
-    await expect(uploadGalleryImage(file(), "Photo", "Fades")).rejects.toThrow("storage upload failed");
+    await expect(uploadGalleryImage(file(), "Photo", "Fades", prepare)).rejects.toThrow("Sign in again");
+    await expect(uploadGalleryImage(file(), "Photo", "Fades", prepare)).rejects.toThrow("non-animated");
+    await expect(uploadGalleryImage(file(), "Photo", "Fades", prepare)).rejects.toThrow("Publishing the photo failed");
+    await expect(uploadGalleryImage(file(), "Photo", "Fades", prepare)).rejects.toThrow("Publishing the photo failed");
   });
 
   it("tracks partial batch failures and retries only unsuccessful photos", async () => {
@@ -70,53 +73,37 @@ describe("gallery image uploads", () => {
       { id: "bad", file: file(), alt: "Bad", category: "Fades", status: "pending" },
     ];
     let rejectBad = true;
-    const fetcher = vi.fn(async (url: string, options: RequestInit) => {
-      if (url === "/api/gallery-upload") {
-        const body = JSON.parse(options.body as string);
-        return Response.json({
-          uploadUrl: `https://gallery.blob.core.windows.net/${body.alt}`,
-          blobName: body.alt, alt: body.alt, category: body.category,
-        });
-      }
-      return new Response(null, { status: url.endsWith("/Bad") && rejectBad ? 500 : 201 });
+    const upload = vi.fn(async (_file: File, alt: string) => {
+      if (alt === "Bad" && rejectBad) throw new Error("Publishing the photo failed. Please try again.");
     });
-    vi.stubGlobal("fetch", fetcher);
     const onUpdate = (id: string, status: GalleryUploadItem["status"], error?: string) => {
       const item = items.find((item) => item.id === id)!;
       item.status = status;
       item.error = error;
     };
-    await uploadGalleryBatch(items, onUpdate);
+    await uploadGalleryBatch(items, onUpdate, upload);
     expect(items.map((item) => item.status)).toEqual(["uploaded", "uploaded", "failed"]);
-    expect(items[2].error).toContain("storage upload failed");
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    fetcher.mockClear();
+    expect(items[2].error).toContain("Publishing the photo failed");
+    expect(upload).toHaveBeenCalledTimes(2);
+    upload.mockClear();
     rejectBad = false;
-    await uploadGalleryBatch(items, onUpdate);
+    await uploadGalleryBatch(items, onUpdate, upload);
     expect(items.every((item) => item.status === "uploaded")).toBe(true);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(upload).toHaveBeenCalledTimes(1);
   });
 
-  it("starts three photos concurrently and queues further transfers", async () => {
+  it("uploads three photos at a time and queues the rest", async () => {
     const items: GalleryUploadItem[] = Array.from({ length: 4 }, (_, index) => ({
       id: `${index}`, file: file(), alt: `Photo ${index}`, category: "Fades", status: "pending",
     }));
-    const tickets: { resolve: (response: Response) => void; alt: string }[] = [];
-    vi.stubGlobal("fetch", vi.fn((url: string, options: RequestInit) => {
-      if (url !== "/api/gallery-upload") return Promise.resolve(new Response(null, { status: 201 }));
-      const { alt } = JSON.parse(options.body as string);
-      return new Promise<Response>((resolve) => { tickets.push({ resolve, alt }); });
-    }));
+    const pending: (() => void)[] = [];
+    const upload = vi.fn(() => new Promise<void>((resolve) => { pending.push(resolve); }));
     const updates = vi.fn();
-    const batch = uploadGalleryBatch(items, updates);
-    expect(tickets).toHaveLength(3);
-    const release = (ticket: typeof tickets[number]) => ticket.resolve(Response.json({
-      uploadUrl: "https://gallery.blob.core.windows.net/photo.jpg",
-      blobName: "photo.jpg", alt: ticket.alt, category: "Fades",
-    }));
-    release(tickets[0]);
-    await vi.waitFor(() => expect(tickets).toHaveLength(4));
-    tickets.slice(1).forEach(release);
+    const batch = uploadGalleryBatch(items, updates, upload);
+    expect(upload).toHaveBeenCalledTimes(3);
+    pending[0]();
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(4));
+    pending.slice(1).forEach((resolve) => resolve());
     await batch;
     expect(updates.mock.calls.filter(([, status]) => status === "uploaded")).toHaveLength(4);
   });

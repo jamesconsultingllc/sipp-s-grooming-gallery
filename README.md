@@ -4,9 +4,9 @@
 
 Visit `/admin` on the deployed Azure Static Web App to upload gallery photos. Access is
 restricted to the `gallery_admin` role; being signed in alone does not grant access.
-Select multiple JPEG, PNG, and WebP images up to 10 MB each, add a description and
-category for each, and upload them in one action. Up to three transfers run concurrently;
-each photo has its own progress/error state. Retrying a batch skips successful uploads.
+Select multiple JPEG, PNG, and WebP photos, add a description and category for each, and
+upload them in one action. Up to three photos upload at a time; each has its own progress
+and error state, and retrying a batch skips photos that were already published.
 
 ### Categories
 
@@ -21,71 +21,71 @@ and ending with a letter or number. Extra spaces are collapsed, and a name match
 existing category apart from capitalization (for example `beards`) reuses the existing
 category. To rename or merge categories, edit the `category` value in the sidecar files.
 
-The upload flow is:
+### How uploads work
 
-1. The managed Static Web Apps API (`api/`) verifies the administrator role and issues a
-   five-minute, HTTPS-only, create-only SAS for one uniquely named blob.
-2. The browser uploads directly to the private `gallery-uploads` container.
-3. A **separately deployed** Azure Function (`gallery-worker/`) detects the blob, validates
-   and re-encodes it (stripping EXIF/location data), and atomically commits the image and
-   a JSON description/category sidecar into `src/images` using the GitHub Git Data API.
-4. Only after GitHub publication succeeds does the worker delete the blob. The existing
-   repository deployment workflow rebuilds the site; both gallery views automatically
-   include the new image. Upload confirmation means stored, not yet publicly deployed.
+1. The browser scales each photo so its longest side is at most 2560 px and re-encodes it
+   as JPEG (typically under 3 MB). Originals up to 50 MB are accepted.
+2. It sends the photo with its description and category to `POST /api/gallery-upload`, the
+   site's built-in API (`api/`, Node.js 22). The route requires the `gallery_admin` role.
+3. The API decodes and re-encodes the image with `sharp` (rejecting anything that isn't a
+   real, non-animated JPEG, PNG or WebP, and stripping EXIF/location data), then commits the
+   image and its JSON sidecar to `src/images` in one commit through the GitHub API.
+4. The deploy workflow rebuilds the site, and both gallery views include the new photo,
+   typically 2-3 minutes after upload. A batch creates one commit per photo; the workflow
+   cancels superseded runs, so the batch appears together after the last photo.
+
+There is no storage account or separate Function App. If GitHub is unavailable the photo
+is marked as failed in the admin page and can be retried. Concurrent uploads are retried
+without force-pushing.
 
 ### Production and preview uploads
 
-One storage account and one worker serve every environment. The API puts each upload
-under `production/` or `preview/` in the container; the browser can't choose, because the
-upload link only covers that one blob.
-
-- **Production** (pushes to `main`): `production/` uploads are committed to
-  `GALLERY_GITHUB_BRANCH` (`main`) and appear on the live site.
-- **Previews and pull requests**: `preview/` uploads are committed to
-  `GALLERY_PREVIEW_BRANCH` (default `gallery-preview-uploads`), which the worker creates from
-  `main` on first use. Never merge that branch; delete it to discard test photos.
+- **Production** (pushes to `main`): photos are committed to `GALLERY_GITHUB_BRANCH`
+  (default `main`) and appear on the live site.
+- **Previews and pull requests**: photos are committed to `GALLERY_PREVIEW_BRANCH`
+  (default `gallery-preview-uploads`), which is created from `main` on first use. Never
+  merge that branch; delete it to discard test photos. The admin page shows a notice on
+  preview sites.
 
 Deployment uses the reusable
-[`jamesconsultingllc/swa-workflows`](https://github.com/jamesconsultingllc/swa-workflows) Free-plan
-workflow. It writes `api/environment.json` and only marks pushes to `main` as production. App
-settings can't decide this, because Static Web Apps copies production settings into every
-preview. The admin page shows a notice on preview sites.
+[`jamesconsultingllc/swa-workflows`](https://github.com/jamesconsultingllc/swa-workflows)
+Free-plan workflow. It writes `api/environment.json`, marking only pushes to `main` as
+production. App settings can't decide this, because Static Web Apps copies production
+settings into every preview.
 
-Each preview's address is added to the storage CORS rules on deploy, and addresses of previews
-that no longer exist are removed. A merged feature branch's preview environment is deleted, and
-when all three Free-plan previews are in use the least recently updated one is deleted
-(`preview-limit-policy: delete-oldest`). This needs:
+The workflow can also delete the least recently updated preview when all three Free-plan
+previews are in use (`preview-limit-policy: delete-oldest`) and delete a merged branch's
+preview. Those steps need:
 
 | GitHub setting | Type | Value |
 | --- | --- | --- |
-| `GALLERY_STORAGE_ACCOUNT` | variable | Storage account name |
 | `AZURE_STATIC_WEB_APP_NAME` | variable | Static Web App resource name |
 | `AZURE_RESOURCE_GROUP` | variable | Its resource group |
 | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | secrets | Entra app registration used for OIDC |
 
-The app registration needs federated credentials for the `production` and `preview`
-GitHub environments of this repository, and permission to manage the Static Web App and
-list the storage account keys (for example Contributor on the resource group). Without
-these settings, previews still deploy but uploads from them fail at CORS.
+The app registration needs federated credentials for this repository's `production` and
+`preview` GitHub environments and Contributor on the Static Web App. Without these
+settings, deployments still work; the preview limit and cleanup steps are skipped.
 
-### Azure setup (required before uploads work)
+### Setup
 
-The source code does not provision cloud resources or secrets. The existing Static Web
-Apps workflow already deploys `api/`; the blob worker cannot run there because managed
-Static Web Apps functions support HTTP triggers only.
+1. **GitHub token.** Create a fine-grained personal access token with access to only this
+   repository and **Contents: Read and write**. Add these Static Web Apps application
+   settings (Settings → Environment variables):
 
-1. Create a general-purpose v2 Azure Storage account and a **private** container named
-   `gallery-uploads`. Allow browser access to its Blob endpoint through the storage
-   firewall. Under Blob service CORS, allow the live site's exact HTTPS origin
-   (the workflow adds and removes preview origins), methods `PUT, OPTIONS`, allowed headers
-   `content-type,x-ms-blob-type,x-ms-meta-alt,x-ms-meta-category`, exposed headers
-   `etag,x-ms-request-id`, and max age `300`. Do not use a wildcard origin.
-2. Add `GALLERY_STORAGE_CONNECTION_STRING` as a Static Web Apps application setting.
-   This must be a key-based HTTPS connection string for SAS signing. Never put it in
-   `VITE_*` variables, frontend code, or source control. The API must stay behind the
-   **managed Static Web Apps proxy**: do not deploy it as a publicly accessible standalone
-   function, since its identity header is trusted only through that proxy.
-3. Grant admin access. Nobody gets the role automatically, including Azure owners. In the
+   | Setting | Value |
+   | --- | --- |
+   | `GALLERY_GITHUB_TOKEN` | The token |
+   | `GALLERY_GITHUB_REPOSITORY` | `jamesconsultingllc/sipp-s-grooming-gallery` |
+   | `GALLERY_GITHUB_BRANCH` | Optional; defaults to `main` |
+   | `GALLERY_PREVIEW_BRANCH` | Optional; defaults to `gallery-preview-uploads`, must differ |
+
+   Never put the token in `VITE_*` variables, frontend code, or source control. Branch
+   protection on `main` must allow the token's owner to push directly. Rotate it before it
+   expires. The API trusts the signed-in user only through the managed Static Web Apps
+   proxy, so don't deploy it as a standalone Function App.
+
+2. **Admin access.** Nobody gets the role automatically, including Azure owners. In the
    Static Web App's **Role management**, choose **Invite**, select the Microsoft provider,
    enter the person's Microsoft account email, and set role `gallery_admin` (role names
    allow only letters, numbers and `_`). Open the generated link while signed in to that
@@ -97,46 +97,6 @@ Static Web Apps functions support HTTP triggers only.
      --user-details <email> --roles gallery_admin --domain www.sippthesurgeon.com \
      --invitation-expiration-in-hours 24
    ```
-4. Create a separate Azure Functions v4 app using Node.js 22 on a plan supporting
-   polling Blob triggers (for example classic Consumption or Premium, **not Flex
-   Consumption**). Configure its host storage setting `AzureWebJobsStorage`, plus:
-
-   | Worker application setting | Value |
-   | --- | --- |
-   | `FUNCTIONS_WORKER_RUNTIME` | `node` |
-   | `GALLERY_STORAGE_CONNECTION_STRING` | Same gallery storage connection string |
-   | `GALLERY_GITHUB_REPOSITORY` | `jamesconsultingllc/sipp-s-grooming-gallery` |
-   | `GALLERY_GITHUB_BRANCH` | `main` (or an explicitly chosen deployment branch) |
-   | `GALLERY_PREVIEW_BRANCH` | Optional; branch for preview uploads (default `gallery-preview-uploads`, must differ) |
-   | `GALLERY_GITHUB_TOKEN` | Fine-grained PAT limited to this repository with Contents read/write |
-
-   Store secrets in Azure application settings or Key Vault references. Use a dedicated
-   publishing identity, rotate its token, and ensure branch protection permits that
-   identity's direct commits. The worker refuses to use the production branch for
-   preview uploads.
-5. From a Linux environment with Node.js 22, Azure Functions Core Tools v4, and Azure
-   login configured, deploy the worker separately:
-
-   ```sh
-   cd gallery-worker
-   npm ci
-   func azure functionapp publish <YOUR-GALLERY-FUNCTION-APP-NAME>
-   ```
-
-   Publish from this folder, not the repository root. For remote builds enable Azure's
-   dependency build so `sharp` is installed for the target Linux runtime; do not ship
-   native dependencies installed on a different operating system.
-
-The worker uses a polling Blob trigger; publication can take several minutes on a
-Consumption plan, plus the site build/deployment time. Concurrent commits are retried
-without force-pushing. Duplicate invocations do not create duplicate image commits.
-Processing failures are logged, retain the blob, and use Azure Functions' built-in
-retries. Monitor Application Insights and the `webjobs-blobtrigger-poison` queue;
-after fixing a publication failure, re-upload the retained image through `/admin` or
-re-drive its poison message. Invalid files, animation, mismatched file formats, and
-images exceeding 40 million pixels are rejected by the worker even if the browser
-accepts them. They remain private and require operator cleanup. A successful repository
-commit followed by a failed website deployment also requires operator attention.
 
 ### Local checks
 
@@ -146,8 +106,6 @@ npm test
 npm run build
 npm ci --prefix api
 npm --prefix api test
-npm ci --prefix gallery-worker
-npm --prefix gallery-worker test
 ```
 
 Plain Vite does not emulate Azure authentication or `/api`. Use the deployed site or

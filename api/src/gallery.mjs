@@ -1,20 +1,27 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 
-const maxBytes = 10 * 1024 * 1024;
-// Keep in sync with src/lib/gallery-uploads.ts and api/src/upload.mjs.
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+// Keep in sync with src/lib/gallery-uploads.ts.
 const categoryPattern = /^[A-Za-z0-9](?:[A-Za-z0-9 &'-]{0,28}[A-Za-z0-9])?$/;
 
+export function normalizeCategory(value) {
+  if (typeof value !== "string") return null;
+  const category = value.trim().replace(/\s+/g, " ");
+  return categoryPattern.test(category) ? category : null;
+}
+
+/** Validates and re-encodes an upload; returns the image and its JSON sidecar for src/images. */
 export async function prepareImage(name, buffer, metadata) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp)$/.test(name)) {
     throw new Error("Invalid gallery upload filename.");
   }
-  if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > maxBytes) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > MAX_IMAGE_BYTES) {
     throw new Error("Gallery image must be between 1 byte and 10 MB.");
   }
-  const alt = decodeURIComponent(metadata?.alt ?? "").trim();
-  const category = decodeURIComponent(metadata?.category ?? "").trim().replace(/\s+/g, " ");
-  if (!alt || alt.length > 160 || !categoryPattern.test(category)) {
+  const alt = typeof metadata?.alt === "string" ? metadata.alt.trim() : "";
+  const category = normalizeCategory(metadata?.category);
+  if (!alt || alt.length > 160 || !category) {
     throw new Error("Invalid gallery description or category.");
   }
   const format = name.endsWith(".jpg") ? "jpeg" : name.split(".").at(-1);
@@ -25,7 +32,7 @@ export async function prepareImage(name, buffer, metadata) {
   }
   // Decode and re-encode to validate the full image and strip private EXIF data.
   const content = await image.rotate().toFormat(format).toBuffer();
-  if (content.length > maxBytes) throw new Error("Processed image exceeds 10 MB.");
+  if (content.length > MAX_IMAGE_BYTES) throw new Error("Processed image exceeds 10 MB.");
   return [
     { path: `src/images/${name}`, content },
     { path: `src/images/${name}.json`, content: Buffer.from(`${JSON.stringify({ alt, category }, null, 2)}\n`) },
@@ -38,15 +45,15 @@ function gitBlobSha(content) {
 
 const encodeBranch = (branch) => branch.split("/").map(encodeURIComponent).join("/");
 
-/** Chooses the branch for an upload folder; preview uploads can never target the production branch. */
+/** Chooses the branch for a deployment; preview uploads can never target the production branch. */
 export function publishConfig(environment, env = process.env) {
   const repository = env.GALLERY_GITHUB_REPOSITORY;
   const token = env.GALLERY_GITHUB_TOKEN;
-  const productionBranch = env.GALLERY_GITHUB_BRANCH;
+  const productionBranch = env.GALLERY_GITHUB_BRANCH || "main";
   if (environment === "production") return { repository, token, branch: productionBranch };
-  if (environment !== "preview") throw new Error(`Unknown gallery upload folder: ${environment}`);
+  if (environment !== "preview") throw new Error(`Unknown gallery environment: ${environment}`);
   const branch = env.GALLERY_PREVIEW_BRANCH || "gallery-preview-uploads";
-  if (!productionBranch || branch === productionBranch) {
+  if (branch === productionBranch) {
     throw new Error("GALLERY_PREVIEW_BRANCH must differ from GALLERY_GITHUB_BRANCH, so test uploads never reach the live site.");
   }
   return { repository, token, branch, createFrom: productionBranch, label: "preview " };
@@ -54,7 +61,7 @@ export function publishConfig(environment, env = process.env) {
 
 export async function commitImages(files, { repository, branch, token, createFrom, label = "" }, fetcher = fetch) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "") || !branch || !token) {
-    throw new Error("Configure GALLERY_GITHUB_REPOSITORY, GALLERY_GITHUB_BRANCH, and GALLERY_GITHUB_TOKEN.");
+    throw new Error("Configure GALLERY_GITHUB_REPOSITORY and GALLERY_GITHUB_TOKEN.");
   }
   const root = `https://api.github.com/repos/${repository}`;
   async function request(path, method = "GET", body) {
@@ -125,23 +132,4 @@ export async function commitImages(files, { repository, branch, token, createFro
     }
   }
   throw new Error("Gallery publication retries exhausted.");
-}
-
-export async function publishBlob(blob, config, context, commit = commitImages) {
-  let properties;
-  try {
-    properties = await blob.getProperties();
-  } catch (error) {
-    if (error.statusCode !== 404) throw error;
-    context.warn(`Gallery blob ${blob.name} no longer exists; skipping duplicate or deleted upload.`);
-    return;
-  }
-  if (!properties.contentLength || properties.contentLength > maxBytes) throw new Error("Invalid gallery blob size.");
-  const buffer = await blob.downloadToBuffer(0, undefined, { conditions: { ifMatch: properties.etag } });
-  // Blob names are "<folder>/<uuid>.<ext>"; the repository file uses only the final segment.
-  const files = await prepareImage(blob.name.split("/").at(-1), buffer, properties.metadata);
-  const sha = await commit(files, config);
-  context.log(`Published gallery image ${blob.name} to ${config.branch} in commit ${sha}.`);
-  const deletion = await blob.deleteIfExists({ conditions: { ifMatch: properties.etag } });
-  if (!deletion.succeeded) context.log(`Gallery blob ${blob.name} was already removed after publication.`);
 }

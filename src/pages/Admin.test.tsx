@@ -37,8 +37,8 @@ it("an administrator selects multiple photos and supplies their descriptions and
     expect.objectContaining({ file, alt: "Clean beard", category: "Beards" }),
     expect.objectContaining({ file: second, alt: "Skin fade", category: "Fades" }),
   ], expect.any(Function)));
-  expect(await screen.findByRole("status")).toHaveTextContent("after processing and site deployment");
-  expect(screen.getByRole("status")).toHaveTextContent("2 of 2 photos uploaded");
+  expect(await screen.findByRole("status")).toHaveTextContent("once the site redeploys");
+  expect(screen.getByRole("status")).toHaveTextContent("2 of 2 photos published");
 });
 
 it("an administrator creates a new category and reuses it for other photos in the batch", async () => {

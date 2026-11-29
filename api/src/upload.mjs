@@ -1,12 +1,10 @@
 import { app } from "@azure/functions";
-import { BlobServiceClient, BlobSASPermissions, SASProtocol } from "@azure/storage-blob";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { MAX_IMAGE_BYTES, commitImages, normalizeCategory, prepareImage, publishConfig } from "./gallery.mjs";
 
-export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export { MAX_IMAGE_BYTES };
 const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
-// Keep in sync with src/lib/gallery-uploads.ts and gallery-worker/src/publish.mjs.
-const categoryPattern = /^[A-Za-z0-9](?:[A-Za-z0-9 &'-]{0,28}[A-Za-z0-9])?$/;
 
 /**
  * The deploy workflow writes api/environment.json, marking only builds of main as production.
@@ -21,13 +19,7 @@ export function deploymentEnvironment(read = () => readFileSync(new URL("../envi
   }
 }
 
-const environment = deploymentEnvironment();
-
-export function normalizeCategory(value) {
-  if (typeof value !== "string") return null;
-  const category = value.trim().replace(/\s+/g, " ");
-  return categoryPattern.test(category) ? category : null;
-}
+const currentEnvironment = deploymentEnvironment();
 
 export function isAdmin(header) {
   if (!header) return false;
@@ -39,51 +31,72 @@ export function isAdmin(header) {
   }
 }
 
-export function validateUpload(body) {
-  const category = normalizeCategory(body?.category);
-  if (!body || typeof body.contentType !== "string" || !Object.hasOwn(extensions, body.contentType) ||
-      !Number.isInteger(body.size) || body.size <= 0 || body.size > MAX_IMAGE_BYTES ||
-      typeof body.alt !== "string" || !body.alt.trim() || body.alt.trim().length > 160 || !category) {
-    throw new Error("Provide a JPEG, PNG, or WebP up to 10 MB, a description (1-160 characters), and a category " +
+/** Reads the photo details sent alongside the image body. */
+export function readUploadHeaders(headers) {
+  const contentType = (headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  let alt = "";
+  let category = null;
+  try {
+    alt = decodeURIComponent(headers.get("x-gallery-alt") ?? "").trim();
+    category = normalizeCategory(decodeURIComponent(headers.get("x-gallery-category") ?? ""));
+  } catch {
+    // Malformed percent-encoding is rejected below.
+  }
+  if (!Object.hasOwn(extensions, contentType) || !alt || alt.length > 160 || !category) {
+    throw new Error("Send a JPEG, PNG, or WebP image with a description (1-160 characters) and a category " +
       "(1-30 letters, numbers, spaces, &, ' or -).");
   }
-  return { extension: extensions[body.contentType], alt: body.alt.trim(), category };
+  return { extension: extensions[contentType], alt, category };
 }
 
-export async function galleryUpload(request, context) {
+const error = (status, message) => ({ status, jsonBody: { error: message } });
+
+export async function galleryUpload(request, context, { environment = currentEnvironment, env = process.env, fetcher = fetch } = {}) {
   // This header is trusted only behind the managed Static Web Apps API proxy.
   if (!isAdmin(request.headers.get("x-ms-client-principal"))) {
-    return { status: 403, jsonBody: { error: "Gallery administrator access is required." } };
+    return error(403, "Gallery administrator access is required.");
   }
-  let input;
   let details;
   try {
-    input = await request.json();
-    details = validateUpload(input);
-  } catch (error) {
-    return { status: 400, jsonBody: { error: error instanceof Error ? error.message : "Invalid upload request." } };
+    details = readUploadHeaders(request.headers);
+  } catch (err) {
+    return error(400, err.message);
   }
+  if (Number(request.headers.get("content-length")) > MAX_IMAGE_BYTES) {
+    return error(413, "The photo is larger than 10 MB.");
+  }
+  const buffer = Buffer.from(await request.arrayBuffer());
+  if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+    return error(413, "The photo must be between 1 byte and 10 MB.");
+  }
+
+  let files;
   try {
-    const connection = process.env.GALLERY_STORAGE_CONNECTION_STRING;
-    if (!connection) throw new Error("GALLERY_STORAGE_CONNECTION_STRING is not configured.");
-    // The folder is chosen here, not by the browser; the SAS only covers this exact blob.
-    const blobName = `${environment}/${randomUUID()}.${details.extension}`;
-    const blob = BlobServiceClient.fromConnectionString(connection)
-      .getContainerClient("gallery-uploads").getBlockBlobClient(blobName);
-    const uploadUrl = await blob.generateSasUrl({
-      permissions: BlobSASPermissions.parse("c"),
-      protocol: SASProtocol.Https,
-      startsOn: new Date(Date.now() - 60_000),
-      expiresOn: new Date(Date.now() + 5 * 60_000),
-    });
+    files = await prepareImage(`${randomUUID()}.${details.extension}`, buffer, details);
+  } catch (err) {
+    return error(400, err instanceof Error ? err.message : "The photo could not be processed.");
+  }
+
+  let config;
+  try {
+    config = publishConfig(environment, env);
+    if (!config.repository || !config.token) throw new Error("GALLERY_GITHUB_REPOSITORY and GALLERY_GITHUB_TOKEN must be set.");
+  } catch (err) {
+    context.error("Gallery publishing is not configured.", err);
+    return error(500, "Publishing isn't configured. Please contact the site administrator.");
+  }
+
+  try {
+    const commit = await commitImages(files, config, fetcher);
+    context.log(`Published ${files[0].path} to ${config.branch} in commit ${commit}.`);
     return {
       status: 200,
       headers: { "Cache-Control": "no-store" },
-      jsonBody: { uploadUrl, blobName, alt: details.alt, category: details.category, environment },
+      jsonBody: { path: files[0].path, branch: config.branch, commit, environment },
     };
-  } catch (error) {
-    context.error("Unable to issue gallery upload URL.", error);
-    return { status: 500, jsonBody: { error: "Uploads are unavailable. Please contact the site administrator." } };
+  } catch (err) {
+    context.error("Publishing the photo to GitHub failed.", err);
+    return error(502, "Publishing the photo failed. Please try again.");
   }
 }
 
@@ -91,5 +104,5 @@ app.http("galleryUpload", {
   route: "gallery-upload",
   methods: ["POST"],
   authLevel: "anonymous",
-  handler: galleryUpload,
+  handler: (request, context) => galleryUpload(request, context),
 });

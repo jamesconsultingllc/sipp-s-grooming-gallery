@@ -98,7 +98,7 @@ const Admin = () => {
         )}
         {access === "allowed" && (
           <>
-            <p className="text-muted-foreground">Select multiple JPEG, PNG, or WebP photos, up to 10 MB each. Add a description and choose or create a category for each photo, then upload them together.</p>
+            <p className="text-muted-foreground">Select multiple JPEG, PNG, or WebP photos. Large photos are resized automatically. Add a description and choose or create a category for each photo, then upload them together.</p>
             <form onSubmit={submit} className="space-y-6">
               <fieldset disabled={busy} className="space-y-6">
                 <div className="space-y-2">
@@ -141,7 +141,7 @@ const Admin = () => {
                       </>
                     )}
                     {item.status === "uploading" && <p>Uploading...</p>}
-                    {item.status === "uploaded" && <p>Uploaded; awaiting processing and site deployment.</p>}
+                    {item.status === "uploaded" && <p>Published. It appears in the gallery once the site redeploys, usually within a few minutes.</p>}
                     {item.error && <p role="alert" className="text-destructive">{item.error}</p>}
                     <Button type="button" variant="outline"
                       onClick={() => setItems((current) => current.filter((entry) => entry.id !== item.id))}>
@@ -156,7 +156,7 @@ const Admin = () => {
             </form>
             {!!items.length && (
               <p role="status">
-                {uploadedCount} of {items.length} photos uploaded. Uploaded photos will appear after processing and site deployment.
+                {uploadedCount} of {items.length} photos published. They appear in the gallery once the site redeploys.
                 {!busy && items.some((item) => item.status === "failed") && " Fix the errors and upload again to retry only unsuccessful photos."}
               </p>
             )}

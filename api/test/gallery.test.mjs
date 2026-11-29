@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
-import { prepareImage, commitImages, publishBlob, publishConfig } from "../src/publish.mjs";
+import { prepareImage, commitImages, publishConfig } from "../src/gallery.mjs";
 
 const name = "f622fa81-1635-4a5f-8c27-7de8c208ef88.png";
-const metadata = { alt: encodeURIComponent("Sipp's precision fade"), category: "Fades" };
+const metadata = { alt: "Sipp's precision fade", category: "Fades" };
 const image = () => sharp({ create: { width: 4, height: 4, channels: 3, background: "red" } }).png().toBuffer();
 const sha = (data) => createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 const config = { repository: "owner/repo", branch: "main", token: "test-token" };
@@ -18,10 +18,10 @@ test("valid image yields image and matching metadata; unsafe uploads are rejecte
   await assert.rejects(prepareImage("../outside.png", bytes, metadata));
   await assert.rejects(prepareImage(name, Buffer.from("not an image"), metadata));
   await assert.rejects(prepareImage(name.replace(".png", ".jpg"), bytes, metadata));
-  await assert.rejects(prepareImage(name, bytes, { ...metadata, category: "..%2Foutside" }));
+  await assert.rejects(prepareImage(name, bytes, { ...metadata, category: "../outside" }));
   await assert.rejects(prepareImage(name, bytes, { ...metadata, category: "a".repeat(31) }));
   await assert.rejects(prepareImage(name, Buffer.alloc(10 * 1024 * 1024 + 1), metadata));
-  const custom = await prepareImage(name, bytes, { ...metadata, category: "Kids%20%26%20Teens" });
+  const custom = await prepareImage(name, bytes, { ...metadata, category: "  Kids   & Teens " });
   assert.equal(JSON.parse(custom[1].content).category, "Kids & Teens");
 });
 
@@ -70,42 +70,15 @@ test("commits image and metadata atomically, retries branch races, and skips dup
   assert.equal(refUpdates, 2);
 });
 
-test("blob is deleted conditionally only after successful publication", async () => {
-  const bytes = await image();
-  let deleted = false;
-  let committed = false;
-  const blob = {
-    name: `production/${name}`,
-    getProperties: async () => ({ contentLength: bytes.length, metadata, etag: '"version-1"' }),
-    downloadToBuffer: async (_offset, _count, options) => {
-      assert.equal(options.conditions.ifMatch, '"version-1"');
-      return bytes;
-    },
-    deleteIfExists: async (options) => {
-      assert.equal(committed, true);
-      assert.equal(options.conditions.ifMatch, '"version-1"');
-      deleted = true;
-      return { succeeded: true };
-    },
-  };
-  await assert.rejects(publishBlob(blob, config, { log() {} }, async () => { throw new Error("GitHub unavailable"); }));
-  assert.equal(deleted, false);
-  await publishBlob(blob, config, { log() {} }, async (files) => {
-    assert.equal(files[0].path, `src/images/${name}`);
-    committed = true;
-    return "commit";
-  });
-  assert.equal(deleted, true);
-});
-
 test("preview uploads go to a separate branch that can never be the production branch", () => {
   const env = { GALLERY_GITHUB_REPOSITORY: "owner/repo", GALLERY_GITHUB_TOKEN: "t", GALLERY_GITHUB_BRANCH: "main" };
+  assert.equal(publishConfig("production", { ...env, GALLERY_GITHUB_BRANCH: "" }).branch, "main");
   assert.deepEqual(publishConfig("production", env), { repository: "owner/repo", token: "t", branch: "main" });
   assert.deepEqual(publishConfig("preview", env),
     { repository: "owner/repo", token: "t", branch: "gallery-preview-uploads", createFrom: "main", label: "preview " });
   assert.equal(publishConfig("preview", { ...env, GALLERY_PREVIEW_BRANCH: "test-uploads" }).branch, "test-uploads");
   assert.throws(() => publishConfig("preview", { ...env, GALLERY_PREVIEW_BRANCH: "main" }));
-  assert.throws(() => publishConfig("preview", { ...env, GALLERY_GITHUB_BRANCH: "" }));
+  assert.throws(() => publishConfig("preview", { ...env, GALLERY_GITHUB_BRANCH: "", GALLERY_PREVIEW_BRANCH: "main" }));
   assert.throws(() => publishConfig("../main", env));
 });
 
@@ -141,14 +114,4 @@ test("a missing preview branch is created from the production branch before comm
   assert.equal(await commitImages(files, previewConfig, fetcher), "preview-commit");
   assert.ok(calls.includes("POST /git/refs"));
   assert.ok(!calls.some((call) => call.startsWith("PATCH /git/refs/heads/main")), "production branch must not change");
-});
-
-test("duplicate invocation after blob deletion does not fail or publish again", async () => {
-  let warned = false;
-  const blob = {
-    name,
-    getProperties: async () => { throw Object.assign(new Error("Blob not found"), { statusCode: 404 }); },
-  };
-  await publishBlob(blob, config, { warn: () => { warned = true; } }, async () => assert.fail("must not publish"));
-  assert.equal(warned, true);
 });

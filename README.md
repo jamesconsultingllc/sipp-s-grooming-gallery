@@ -45,13 +45,16 @@ upload link only covers that one blob.
   `GALLERY_PREVIEW_BRANCH` (default `gallery-preview-uploads`), which the worker creates from
   `main` on first use. Never merge that branch; delete it to discard test photos.
 
-The deploy workflow writes `api/environment.json` and only marks pushes to `main` as
-production. App settings can't decide this, because Static Web Apps copies production
-settings into every preview. The admin page shows a notice on preview sites.
+Deployment uses the reusable
+[`jamesconsultingllc/swa-workflows`](https://github.com/jamesconsultingllc/swa-workflows) Free-plan
+workflow. It writes `api/environment.json` and only marks pushes to `main` as production. App
+settings can't decide this, because Static Web Apps copies production settings into every
+preview. The admin page shows a notice on preview sites.
 
-Each preview's address is added to the storage CORS rules on deploy and removed when its
-pull request closes, using `jamesconsultingllc/manage-storage-cors-action`. A merged
-feature branch's preview environment is also deleted. This needs:
+Each preview's address is added to the storage CORS rules on deploy, and addresses of previews
+that no longer exist are removed. A merged feature branch's preview environment is deleted, and
+when all three Free-plan previews are in use the least recently updated one is deleted
+(`preview-limit-policy: delete-oldest`). This needs:
 
 | GitHub setting | Type | Value |
 | --- | --- | --- |

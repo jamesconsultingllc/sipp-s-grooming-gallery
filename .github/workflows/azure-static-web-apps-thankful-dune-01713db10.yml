@@ -13,189 +13,24 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write # the deploy action comments preview URLs on pull requests
-  id-token: write # Azure OIDC login for preview storage CORS
+  pull-requests: write # preview URL comments
+  id-token: write # Azure OIDC login for preview storage CORS and cleanup
 
 jobs:
-  build_and_deploy_job:
-    # feature/* branches already deploy on push, so their pull requests don't create a second preview
-    # (the Free plan allows only three preview environments).
-    if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'closed' && !startsWith(github.head_ref, 'feature/'))
-    runs-on: ubuntu-latest
-    name: Build and Deploy Job
-    # A fixed environment name gives Azure a stable OIDC subject (repo:...:environment:preview).
-    environment: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'production' || 'preview' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-          lfs: false
-          # Nothing later needs git credentials, and the deploy step's container leaves the
-          # git config unwritable, which made removing stored credentials fail at cleanup.
-          persist-credentials: false
-
-      - name: Mark the gallery environment
-        id: gallery-env
-        # Only pushes to main publish uploads to the live gallery. App settings can't carry this,
-        # because Static Web Apps copies production settings into every preview environment.
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
-            environment=production
-          else
-            environment=preview
-          fi
-          printf '{"environment":"%s"}\n' "$environment" > api/environment.json
-          echo "environment=$environment" >> "$GITHUB_OUTPUT"
-          echo "Gallery uploads from this deployment go to the '$environment' folder."
-
-      - name: Build And Deploy
-        id: builddeploy
-        # The v1 tag predates the deployment_environment input; this is the v1 branch head
-        # (same container image, only the declared inputs differ).
-        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch
-        env:
-          VITE_GALLERY_ENVIRONMENT: ${{ steps.gallery-env.outputs.environment }}
-        with:
-          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_THANKFUL_DUNE_01713DB10 }}
-          repo_token: ${{ secrets.GITHUB_TOKEN }} # Used for Github integrations (i.e. PR comments)
-          action: "upload"
-          ###### Repository/Build Configurations - These values can be configured to match your app requirements. ######
-          # For more information regarding Static Web App workflow configurations, please visit: https://aka.ms/swaworkflowconfig
-          app_location: "/" # App source code path
-          api_location: "api" # Api source code path - optional
-          output_location: "dist" # Built app content directory - optional
-          deployment_environment: ${{ github.ref_name != 'main' && github.ref_name || '' }}
-          ###### End of Repository/Build Configurations ######
-
-      - name: Check preview upload configuration
-        id: preview-cors
-        if: steps.gallery-env.outputs.environment == 'preview'
-        env:
-          STORAGE_ACCOUNT: ${{ vars.GALLERY_STORAGE_ACCOUNT }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          SITE_URL: ${{ steps.builddeploy.outputs.static_web_app_url }}
-        run: |
-          if [[ -z "$STORAGE_ACCOUNT" || -z "$AZURE_CLIENT_ID" ]]; then
-            echo "::notice::Set the GALLERY_STORAGE_ACCOUNT variable and Azure OIDC secrets to enable uploads on previews."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          host=$(sed -E 's#^https?://([A-Za-z0-9.-]+).*#\1#' <<<"$SITE_URL")
-          if [[ "$host" != *.azurestaticapps.net ]]; then
-            echo "::error::Unexpected preview URL: $SITE_URL"
-            exit 1
-          fi
-          echo "origin=https://$host" >> "$GITHUB_OUTPUT"
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
-
-      - name: Azure Login with OIDC
-        if: steps.preview-cors.outputs.enabled == 'true'
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Allow uploads from this preview
-        if: steps.preview-cors.outputs.enabled == 'true'
-        uses: jamesconsultingllc/manage-storage-cors-action@d57da4bcd876528a78abb34ed18df17fb84d2ff2 # fix/review-hardening
-        with:
-          action: add
-          storage-account: ${{ vars.GALLERY_STORAGE_ACCOUNT }}
-          origin: ${{ steps.preview-cors.outputs.origin }}
-          methods: PUT OPTIONS
-          allowed-headers: content-type,x-ms-blob-type,x-ms-meta-alt,x-ms-meta-category
-          exposed-headers: etag,x-ms-request-id
-          max-age: '300'
-
-  close_pull_request_job:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    name: Close Pull Request Job
-    environment: preview
-    steps:
-      - name: Check preview cleanup configuration
-        id: cleanup
-        env:
-          STORAGE_ACCOUNT: ${{ vars.GALLERY_STORAGE_ACCOUNT }}
-          SWA_NAME: ${{ vars.AZURE_STATIC_WEB_APP_NAME }}
-          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-        run: |
-          if [[ -z "$STORAGE_ACCOUNT" || -z "$SWA_NAME" || -z "$RESOURCE_GROUP" || -z "$AZURE_CLIENT_ID" ]]; then
-            echo "::notice::Set GALLERY_STORAGE_ACCOUNT, AZURE_STATIC_WEB_APP_NAME, AZURE_RESOURCE_GROUP and Azure OIDC secrets to clean up preview CORS rules."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Resolve preview environment name
-        id: resolve-env
-        if: steps.cleanup.outputs.enabled == 'true'
-        uses: jamesconsultingllc/resolve-swa-environment-action@b1ffe664d0ebee70f165584e023ba89de8cad256 # fix/review-hardening
-        with:
-          branch: ${{ github.event.pull_request.head.ref }}
-          detect-source: 'false'
-
-      - name: Azure Login with OIDC
-        if: steps.cleanup.outputs.enabled == 'true'
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Find this pull request's preview environments
-        id: find-envs
-        if: steps.cleanup.outputs.enabled == 'true'
-        env:
-          SWA_NAME: ${{ vars.AZURE_STATIC_WEB_APP_NAME }}
-          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
-          PR_ENV: ${{ github.event.pull_request.number }}
-          BRANCH_ENV: ${{ steps.resolve-env.outputs.sanitized-branch }}
-        run: |
-          envs=$(az staticwebapp environment list --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" -o json)
-          origin_for() {
-            jq -r --arg n "$1" 'map(select(.name == $n))[0] | (.hostname // .properties.hostname // empty) | "https://" + .' <<<"$envs"
-          }
-          {
-            echo "pr-origin=$(origin_for "$PR_ENV")"
-            echo "branch-origin=$(origin_for "$BRANCH_ENV")"
-            echo "branch-env=$(jq -r --arg n "$BRANCH_ENV" 'map(select(.name == $n))[0].name // empty' <<<"$envs")"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Remove CORS for the pull request preview
-        if: steps.find-envs.outputs.pr-origin != ''
-        uses: jamesconsultingllc/manage-storage-cors-action@d57da4bcd876528a78abb34ed18df17fb84d2ff2 # fix/review-hardening
-        with:
-          action: remove
-          storage-account: ${{ vars.GALLERY_STORAGE_ACCOUNT }}
-          origin: ${{ steps.find-envs.outputs.pr-origin }}
-
-      # A merged feature branch's environment is no longer needed; unmerged branches keep theirs.
-      - name: Remove CORS for the merged branch preview
-        if: steps.find-envs.outputs.branch-origin != '' && github.event.pull_request.merged && startsWith(github.event.pull_request.head.ref, 'feature/')
-        uses: jamesconsultingllc/manage-storage-cors-action@d57da4bcd876528a78abb34ed18df17fb84d2ff2 # fix/review-hardening
-        with:
-          action: remove
-          storage-account: ${{ vars.GALLERY_STORAGE_ACCOUNT }}
-          origin: ${{ steps.find-envs.outputs.branch-origin }}
-
-      - name: Delete the merged branch preview
-        if: steps.find-envs.outputs.branch-env != '' && github.event.pull_request.merged && startsWith(github.event.pull_request.head.ref, 'feature/')
-        env:
-          SWA_NAME: ${{ vars.AZURE_STATIC_WEB_APP_NAME }}
-          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
-          BRANCH_ENV: ${{ steps.find-envs.outputs.branch-env }}
-        run: |
-          az staticwebapp environment delete --name "$SWA_NAME" --resource-group "$RESOURCE_GROUP" \
-            --environment-name "$BRANCH_ENV" --yes
-
-      - name: Close Pull Request
-        id: closepullrequest
-        uses: Azure/static-web-apps-deploy@4d27395796ac319302594769cfe812bd207490b1 # v1 branch
-        with:
-          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_THANKFUL_DUNE_01713DB10 }}
-          action: "close"
+  swa:
+    uses: jamesconsultingllc/swa-workflows/.github/workflows/free.yml@ca6b85097b80651da39a41eed84aa97bc728d30e # main
+    with:
+      api-location: api
+      output-location: dist
+      # Tells the upload API whether uploads go to the production/ or preview/ folder.
+      environment-marker-file: api/environment.json
+      static-web-app-name: ${{ vars.AZURE_STATIC_WEB_APP_NAME }}
+      resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+      preview-limit-policy: delete-oldest
+      storage-account: ${{ vars.GALLERY_STORAGE_ACCOUNT }}
+      cors-allowed-headers: content-type,x-ms-blob-type,x-ms-meta-alt,x-ms-meta-category
+    secrets:
+      static-web-apps-token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_THANKFUL_DUNE_01713DB10 }}
+      azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+      azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+      azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}

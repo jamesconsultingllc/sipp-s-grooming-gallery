@@ -111,8 +111,8 @@ settings, deployments still work; the preview limit and cleanup steps are skippe
      --invitation-expiration-in-hours 24
    ```
 
-Photos are no longer stored in git, so consider enabling R2 bucket versioning or a
-periodic copy as a backup.
+Photos are no longer stored in git, so keep a backup: for example, periodically copy the
+bucket with `rclone sync` (R2 is S3-compatible) to another bucket or a local folder.
 
 ### Local checks
 

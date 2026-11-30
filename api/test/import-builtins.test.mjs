@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import sharp from "sharp";
-import { addBuiltIns, readBuiltIns, shrink } from "../scripts/import-builtins.mjs";
+import { addBuiltIns, loadSettings, readBuiltIns, shrink } from "../scripts/import-builtins.mjs";
 
 test("reads every built-in photo from the site's list", async () => {
   const source = await readFile(new URL("../../src/lib/gallery-builtins.ts", import.meta.url), "utf8");
@@ -30,4 +32,14 @@ test("shrinks large photos to a web size and strips metadata", async () => {
   const { content, width, height } = await shrink(big);
   assert.deepEqual([width, height], [2400, 1800]);
   assert.equal((await sharp(content).metadata()).exif, undefined);
+});
+
+test("reads local.settings.json saved with a byte-order mark and reports broken files", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "settings-"));
+  const good = path.join(dir, "good.json"), bad = path.join(dir, "bad.json");
+  await writeFile(good, '\uFEFF{ "Values": { "R2_BUCKET": "sipp-gallery" } }');
+  await writeFile(bad, '{ "Values": { "R2_BUCKET": "sipp-gallery", } }');
+  assert.equal((await loadSettings(good, {})).R2_BUCKET, "sipp-gallery");
+  await assert.rejects(loadSettings(bad, {}), /isn't valid JSON/);
+  assert.deepEqual(await loadSettings(path.join(dir, "missing.json"), { R2_BUCKET: "env" }), { R2_BUCKET: "env" });
 });

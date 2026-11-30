@@ -54,13 +54,25 @@ export function addBuiltIns(manifest, photos) {
   return { manifest: { ...manifest, importedBuiltIns: true, photos: [...manifest.photos, ...added] }, added: added.length };
 }
 
-async function loadSettings() {
+export async function loadSettings(file = path.join(root, "api/local.settings.json"), env = process.env) {
+  let text;
   try {
-    const { Values = {} } = JSON.parse(await readFile(path.join(root, "api/local.settings.json"), "utf8"));
-    return { ...Values, ...process.env };
-  } catch {
-    return process.env;
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      console.log(`No ${file}; using environment variables.`);
+      return env;
+    }
+    throw error;
   }
+  let settings;
+  try {
+    settings = JSON.parse(text.replace(/^\uFEFF/, "")); // Windows editors may add a byte-order mark
+  } catch (error) {
+    throw new Error(`${file} isn't valid JSON: ${error.message}`);
+  }
+  if (!settings?.Values) throw new Error(`${file} needs the R2_* settings inside "Values": { ... }.`);
+  return { ...settings.Values, ...env };
 }
 
 async function main() {

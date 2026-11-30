@@ -38,7 +38,10 @@ export async function readGallery(): Promise<GalleryPhoto[]> {
   const response = await fetch(`${imagesUrl}/${environment}/gallery.json`, { cache: "no-store", redirect: "manual" });
   checkSession(response);
   if (response.status === 404) return [];
-  if (!response.ok) throw new Error("The gallery could not be loaded. Please try again.");
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(typeof data?.error === "string" ? data.error : "The gallery could not be loaded. Please try again.");
+  }
   const list = z.object({ version: z.literal(1), photos: z.array(z.unknown()) }).parse(await response.json());
   return list.photos.flatMap(entry => { const result = photoSchema.safeParse(entry); return result.success ? [result.data] : []; });
 }
@@ -57,6 +60,9 @@ export function matchesCategory(photo: Pick<GalleryPhoto, "categories">, filter:
 export function photoUrl(photo: PublicPhoto, size: 600 | 1600 = 600) {
   const url = photo.src ?? `${imagesUrl}/${environment}/${photo.file}`;
   const trim = cropEnabled && photo.crop && !photo.src ? `trim.left=${photo.crop.x},trim.top=${photo.crop.y},trim.width=${photo.crop.width},trim.height=${photo.crop.height},` : "";
-  if (trim || transformsEnabled) return `/cdn-cgi/image/${trim}${transformsEnabled ? `width=${size},` : ""}format=auto/${url}`;
+  if (trim || transformsEnabled) {
+    const source = new URL(url, window.location.origin).href;
+    return `/cdn-cgi/image/${trim}${transformsEnabled ? `width=${size},` : ""}format=auto/${source}`;
+  }
   return url;
 }

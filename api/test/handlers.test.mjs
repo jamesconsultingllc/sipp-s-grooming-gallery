@@ -261,6 +261,37 @@ test("a failed attempt never deletes the file another attempt with the same uplo
   assert.ok(r2.objects.has(`production/${listed.file}`), "the published photo keeps its file");
 });
 
+test("a rotation whose save committed but answered 503 keeps its new file", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;
+  let failed = false;
+  const committedThen503 = async (request) => {
+    const response = await r2.fetcher(request);
+    if (!failed && request.method === "PUT" && request.url.endsWith("/gallery.json")) { failed = true; return new Response("ServiceUnavailable", { status: 503 }); }
+    return response;
+  };
+  const response = await galleryRotate(json({ id: photo.id, degrees: 90 }), context(), { ...options, fetcher: committedThen503 });
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  const [saved] = r2.list("production").photos;
+  assert.notEqual(saved.file, photo.file);
+  assert.ok(r2.objects.has(`production/${saved.file}`), "the referenced file still exists");
+  assert.ok(!r2.objects.has(`production/${photo.file}`), "the old file was cleaned up");
+});
+
+test("a removal whose save committed but answered 503 still reports success", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg()), context(), options)).jsonBody;
+  let failed = false;
+  const committedThen503 = async (request) => {
+    const response = await r2.fetcher(request);
+    if (!failed && request.method === "PUT" && request.url.endsWith("/gallery.json")) { failed = true; return new Response("ServiceUnavailable", { status: 503 }); }
+    return response;
+  };
+  const response = await galleryDelete(json({ id: photo.id }), context(), { ...options, fetcher: committedThen503 });
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  assert.deepEqual(r2.list("production").photos, []);
+});
+
 test("two rotations at once can't silently lose one", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

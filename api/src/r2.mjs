@@ -68,13 +68,18 @@ export function createR2(config, prefix, fetcher = fetch, { sleep = pause } = {}
      * object with a `manifest` property plus anything else to hand back to the caller.
      */
     async updateList(change) {
+      // A 503 can arrive after R2 committed the write. If the next read returns exactly what we wrote, it did:
+      // return that outcome instead of applying the change twice (which could report a false conflict or 404).
+      let uncertain = null;
       for (let attempt = 0; attempt < 8; attempt++) {
         const { manifest, etag } = await readList();
+        if (uncertain && JSON.stringify(manifest, null, 2) + "\n" === uncertain.body) return uncertain.outcome;
         const outcome = change(manifest);
         const next = outcome?.manifest ?? outcome;
+        const body = `${JSON.stringify(next, null, 2)}\n`;
         const response = await send(listKey, {
           method: "PUT",
-          body: `${JSON.stringify(next, null, 2)}\n`,
+          body,
           headers: {
             "Content-Type": "application/json",
             "Cache-Control": LIST_CACHE,
@@ -82,6 +87,7 @@ export function createR2(config, prefix, fetcher = fetch, { sleep = pause } = {}
           },
         });
         if (response.ok) return outcome;
+        if (response.status >= 500) uncertain = { body, outcome };
         if (THROTTLED.has(response.status)) {
           // Several uploads at once all save this one list, which R2 throttles. Back off, then re-read and retry.
           await sleep(backoff(response, attempt));

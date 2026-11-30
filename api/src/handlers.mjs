@@ -177,6 +177,8 @@ export const galleryRotate = adminAction("rotate", async (request, r2) => {
   try {
     updated = await r2.updateList((list) => {
       previous = list.photos.find((entry) => entry.id === id)?.file;
+      // Our own earlier attempt already saved this rotation (its response was lost); nothing more to do.
+      if (previous === file) { previous = current.file; return list; }
       // Another change (e.g. a second rotate) replaced the file we rotated; saving would undo it.
       if (previous && previous !== current.file) throw new GalleryError(409, "This photo was changed at the same time. Refresh and try again.");
       return replacePhotoFile(list, id, { file, width: image.width, height: image.height });

@@ -141,9 +141,18 @@ npm ci --prefix api
 npm --prefix api test
 ```
 
-Plain Vite does not emulate Azure authentication or `/api`. Use the deployed site or
-the Static Web Apps CLI emulator for manual admin testing. Do not add an authentication
-bypass for local development. Keep any Functions `local.settings.json` untracked.
+Plain Vite does not emulate Azure authentication or `/api`. For the full admin locally, use the
+Static Web Apps CLI emulator with Node 22 (see `.nvmrc`) and
+[Azure Functions Core Tools v4](https://learn.microsoft.com/azure/azure-functions/functions-run-local)
+installed (`winget install Microsoft.Azure.FunctionsCoreTools`). Put the `R2_*` settings in
+`api/local.settings.json` (untracked), then:
+
+```sh
+npm run dev:swa   # http://localhost:4280/admin — sign in with any name and the gallery_admin role
+```
+
+Local runs always use the `preview/` folder in R2. Do not add an authentication bypass for local
+development.
 
 ## Project info
 

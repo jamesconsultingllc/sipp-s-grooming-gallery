@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   swa:
-    uses: jamesconsultingllc/swa-workflows/.github/workflows/free.yml@0625a5e10291656baaa4a90d64217805c07b8305 # main
+    uses: jamesconsultingllc/swa-workflows/.github/workflows/free.yml@0991197019e50e53d434efd9e9f7c44b9ba68dee # main
     with:
       # The org's self-hosted Linux runner (ubuntu-build); it needs Docker, the Azure CLI and jq.
       runs-on: '["self-hosted", "Linux", "X64"]'

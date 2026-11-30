@@ -96,3 +96,10 @@ test("persistent throttling eventually reports the gallery as busy", async () =>
   const client = createR2(r2Config(r2Env), "preview", fetcher, { sleep: async () => {} });
   await assert.rejects(client.updateList((list) => addPhoto(list, photo("a"))), (error) => error.status === 503 && /busy/.test(error.message));
 });
+
+test("a busy error after an uncertain save is marked uncertain", async () => {
+  const r2 = fakeR2();
+  const fetcher = (request) => (request.method === "PUT" ? new Response("ServiceUnavailable", { status: 503 }) : r2.fetcher(request));
+  const client = createR2(r2Config(r2Env), "preview", fetcher, { sleep: async () => {} });
+  await assert.rejects(client.updateList((list) => addPhoto(list, photo("a"))), (error) => error.status === 503 && error.uncertain === true);
+});

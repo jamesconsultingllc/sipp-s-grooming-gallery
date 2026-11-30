@@ -292,6 +292,14 @@ test("a removal whose save committed but answered 503 still reports success", as
   assert.deepEqual(r2.list("production").photos, []);
 });
 
+test("an upload keeps its file when every list save answered 503", async () => {
+  const { r2, options } = setup();
+  const always503 = (request) => (request.method === "PUT" && request.url.endsWith("/gallery.json") ? new Response("ServiceUnavailable", { status: 503 }) : r2.fetcher(request));
+  const response = await galleryUpload(upload(await jpeg()), context(), { ...options, fetcher: always503, sleep: async () => {} });
+  assert.equal(response.status, 503);
+  assert.equal([...r2.objects.keys()].filter((key) => key.includes("/photos/")).length, 1, "kept: a save may have gone through");
+});
+
 test("two rotations at once can't silently lose one", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

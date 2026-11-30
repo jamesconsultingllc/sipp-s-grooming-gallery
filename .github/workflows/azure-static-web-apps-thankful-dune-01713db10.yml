@@ -16,11 +16,12 @@ permissions:
   pull-requests: write # preview URL comments
   id-token: write # Azure OIDC login for the preview limit and cleanup
 
-# Each admin upload is its own commit. Cancelling the older run means the newest commit, which
-# contains every photo so far, is the one that deploys; an older run can't finish last.
+# Pull request runs (including the cleanup when one closes) and branch pushes use separate groups, so
+# closing or merging a PR can never cancel a push deploy. A newer push to a preview branch cancels the
+# older run so the latest commit deploys; production runs on main are queued, never cancelled midway.
 concurrency:
-  group: swa-${{ github.ref }}
-  cancel-in-progress: true
+  group: swa-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   swa:

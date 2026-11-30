@@ -74,7 +74,14 @@ export function createR2(config, prefix, fetcher = fetch, { sleep = pause } = {}
       for (let attempt = 0; attempt < 8; attempt++) {
         const { manifest, etag } = await readList();
         if (uncertain && JSON.stringify(manifest, null, 2) + "\n" === uncertain.body) return uncertain.outcome;
-        const outcome = change(manifest);
+        let outcome;
+        try {
+          outcome = change(manifest);
+        } catch (error) {
+          // After an uncertain save, a failure here doesn't prove that save didn't happen.
+          if (uncertain) error.uncertain = true;
+          throw error;
+        }
         const next = outcome?.manifest ?? outcome;
         const body = `${JSON.stringify(next, null, 2)}\n`;
         const response = await send(listKey, {
@@ -97,7 +104,10 @@ export function createR2(config, prefix, fetcher = fetch, { sleep = pause } = {}
         // Someone else saved first; retry against their version.
         await sleep(50 * (attempt + 1) + Math.random() * 50);
       }
-      throw new GalleryError(503, "The gallery is busy. Please try again.");
+      const busy = new GalleryError(503, "The gallery is busy. Please try again.");
+      // One of the attempts may still have been saved, so callers must not clean up as if nothing was.
+      if (uncertain) busy.uncertain = true;
+      throw busy;
     },
 
     async getPhoto(file) {

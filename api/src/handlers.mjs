@@ -37,24 +37,24 @@ export function isAdmin(header) {
  * request (4xx, including every retry hitting 412). After a network error or 5xx the save may have
  * succeeded with the response lost, so a newly written photo must be kept (an unlisted file is harmless).
  */
-const definitelyNotSaved = (error) => error instanceof GalleryError || (error?.status >= 400 && error?.status < 500);
+const definitelyNotSaved = (error) => !error?.uncertain && (error instanceof GalleryError || (error?.status >= 400 && error?.status < 500));
 
 const reply = (status, jsonBody) => ({ status, headers: { "Cache-Control": "no-store" }, jsonBody });
 const failure = (status, error) => reply(status, { error });
 
 /**
  * Wraps an admin action: checks the role, connects to this environment's R2 folder, and turns
- * errors into safe responses. Tests pass { environment, env, fetcher } as the third argument.
+ * errors into safe responses. Tests pass { environment, env, fetcher, sleep } as the third argument.
  */
 function adminAction(name, action) {
-  return async (request, context, { environment = currentEnvironment, env = process.env, fetcher = fetch } = {}) => {
+  return async (request, context, { environment = currentEnvironment, env = process.env, fetcher = fetch, sleep } = {}) => {
     // This header is trusted only behind the managed Static Web Apps API proxy.
     if (!isAdmin(request.headers.get("x-ms-client-principal"))) {
       return failure(403, "Gallery administrator access is required.");
     }
     let r2;
     try {
-      r2 = createR2(r2Config(env), environment, fetcher);
+      r2 = createR2(r2Config(env), environment, fetcher, sleep ? { sleep } : {});
     } catch (error) {
       context.error("Gallery storage is not configured.", error);
       return failure(500, "Photo storage isn't configured. Please contact the site administrator.");

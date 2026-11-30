@@ -20,7 +20,18 @@ export function r2Config(env = process.env) {
  * Minimal R2 client (S3-compatible API). `prefix` is "production" or "preview", so preview sites can
  * never touch live photos. `fetcher` is injectable for tests.
  */
-export function createR2(config, prefix, fetcher = fetch) {
+/** R2 returns these when a key is written too often (about once per second per object) or it's briefly overloaded. */
+const THROTTLED = new Set([429, 503]);
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait before retrying a throttled request: Retry-After if R2 sends one, otherwise exponential backoff. */
+function backoff(response, attempt) {
+  const after = Number(response.headers.get("retry-after"));
+  if (after > 0) return Math.min(after * 1000, 5000);
+  return Math.min(250 * 2 ** attempt, 4000) + Math.random() * 250;
+}
+
+export function createR2(config, prefix, fetcher = fetch, { sleep = pause } = {}) {
   if (prefix !== "production" && prefix !== "preview") throw new Error(`Unknown gallery environment: ${prefix}`);
   const aws = new AwsClient({ accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey, service: "s3", region: "auto" });
   const base = `https://${config.accountId}.r2.cloudflarestorage.com/${config.bucket}/${prefix}/`;
@@ -57,7 +68,7 @@ export function createR2(config, prefix, fetcher = fetch) {
      * object with a `manifest` property plus anything else to hand back to the caller.
      */
     async updateList(change) {
-      for (let attempt = 0; attempt < 6; attempt++) {
+      for (let attempt = 0; attempt < 8; attempt++) {
         const { manifest, etag } = await readList();
         const outcome = change(manifest);
         const next = outcome?.manifest ?? outcome;
@@ -71,9 +82,14 @@ export function createR2(config, prefix, fetcher = fetch) {
           },
         });
         if (response.ok) return outcome;
+        if (THROTTLED.has(response.status)) {
+          // Several uploads at once all save this one list, which R2 throttles. Back off, then re-read and retry.
+          await sleep(backoff(response, attempt));
+          continue;
+        }
         if (response.status !== 412) throw await fail(response, "saving the gallery list");
         // Someone else saved first; retry against their version.
-        await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1) + Math.random() * 50));
+        await sleep(50 * (attempt + 1) + Math.random() * 50);
       }
       throw new GalleryError(503, "The gallery is busy. Please try again.");
     },
@@ -85,11 +101,17 @@ export function createR2(config, prefix, fetcher = fetch) {
     },
 
     async putPhoto(file, content, contentType) {
-      const response = await send(file, {
-        method: "PUT",
-        body: content,
-        headers: { "Content-Type": contentType, "Cache-Control": PHOTO_CACHE, "If-None-Match": "*" },
-      });
+      let response;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        response = await send(file, {
+          method: "PUT",
+          body: content,
+          headers: { "Content-Type": contentType, "Cache-Control": PHOTO_CACHE, "If-None-Match": "*" },
+        });
+        if (!THROTTLED.has(response.status)) break;
+        // Safe to repeat: the write is create-only, so a retry after a committed attempt gets 412.
+        await sleep(backoff(response, attempt));
+      }
       if (!response.ok) throw await fail(response, `saving ${file}`);
     },
 

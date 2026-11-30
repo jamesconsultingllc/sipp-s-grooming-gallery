@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { canonicalCategory, categoryPattern, galleryKey, isReservedCategory, normalizeCategory, reservedMessage } from "@/lib/gallery-photos";
 import { galleryRequest } from "@/lib/gallery-uploads";
-export default function RenameCategory({ used, categories, onError }: { used: string[]; categories: string[]; onError: (error: unknown) => void }) {
+export default function RenameCategory({ used, categories, onError, onRenamed }: { used: string[]; categories: string[]; onError: (error: unknown) => void; onRenamed?: (from: string, to: string) => void }) {
   const [from, setFrom] = useState(""), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
   const client = useQueryClient();
   const rename = async () => {
@@ -13,7 +13,7 @@ export default function RenameCategory({ used, categories, onError }: { used: st
     if (!categoryPattern.test(name)) { setError("Use a valid category name with 1–30 characters."); return; }
     if (isReservedCategory(name)) { setError(reservedMessage); return; }
     setBusy(true); setError(""); setMessage("");
-    try { const data = await galleryRequest("gallery-rename-category", { from, to: name }); setMessage(`Renamed ${from} to ${data.category} on ${data.changed} photos.`); setFrom(""); setTo(""); }
+    try { const data = await galleryRequest("gallery-rename-category", { from, to: name }); setMessage(`Renamed ${from} to ${data.category} on ${data.changed} photos.`); onRenamed?.(from, data.category); setFrom(""); setTo(""); }
     catch (e) { setError(e instanceof Error ? e.message : "The category could not be renamed."); onError(e); }
     // Refresh even after an error: the rename may have been saved with only its response lost.
     finally { setBusy(false); void client.invalidateQueries({ queryKey: galleryKey }); }

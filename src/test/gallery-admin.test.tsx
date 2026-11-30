@@ -305,7 +305,7 @@ test("the edit sends the details it started from", async () => {
   expect(JSON.parse(String(calls("gallery-edit")[0][1]?.body)).previous).toEqual({ alt: "Sharp fade", categories: ["Fades", "Kids"] });
 });
 
-test("a category filter that no longer exists falls back to All", async () => {
+test("a renamed category keeps its filter under the new name", async () => {
   let list = [photo, second];
   handler = (url, init) => {
     if (url.endsWith("gallery.json")) return json({ version: 1, photos: list });
@@ -318,8 +318,10 @@ test("a category filter that no longer exists falls back to All", async () => {
   fireEvent.change(screen.getByLabelText("Category to rename"), { target: { value: "Kids" } });
   fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "Children" } });
   fireEvent.click(screen.getByRole("button", { name: "Rename" }));
-  expect(await screen.findByLabelText("Edit Beard trim")).toBeInTheDocument();
-  expect(screen.getByLabelText("Filter published photos by category")).toHaveValue("All");
+  // The filter follows the category to its new name.
+  await waitFor(() => expect(screen.getByLabelText("Filter published photos by category")).toHaveValue("Children"));
+  expect(await screen.findByLabelText("Edit Sharp fade")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Edit Beard trim")).not.toBeInTheDocument();
 });
 
 test("thumbnails are made one at a time even when photos are added twice", async () => {
@@ -391,4 +393,16 @@ test("photos removed elsewhere leave the selection", async () => {
   fireEvent.click(screen.getByLabelText("Refresh published photos"));
   expect(await screen.findByText("1 selected")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Remove 1" })).toBeInTheDocument();
+});
+
+test("a filter whose category is no longer used falls back to All", async () => {
+  let list = [photo, second];
+  handler = url => url.endsWith("gallery.json") ? json({ version: 1, photos: list }) : undefined;
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Filter published photos by category"), { target: { value: "Kids" } });
+  list = [{ ...photo, categories: ["Fades"] }, second];
+  fireEvent.click(screen.getByLabelText("Refresh published photos"));
+  expect(await screen.findByLabelText("Edit Beard trim")).toBeInTheDocument();
+  expect(screen.getByLabelText("Filter published photos by category")).toHaveValue("All");
 });

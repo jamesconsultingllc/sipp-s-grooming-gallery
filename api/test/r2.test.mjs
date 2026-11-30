@@ -70,3 +70,29 @@ test("the fake R2's conditional writes are atomic, like R2's", async () => {
   const statuses = (await Promise.all([1, 2, 3].map(put))).map((response) => response.status);
   assert.deepEqual(statuses.sort(), [200, 412, 412]);
 });
+
+test("throttled list saves and photo writes are retried with backoff", async () => {
+  const r2 = fakeR2();
+  let throttled = 0;
+  const fetcher = (request) => {
+    if (request.method === "PUT" && throttled < 3) {
+      throttled++;
+      return new Response("SlowDown", { status: throttled === 1 ? 429 : 503, headers: throttled === 2 ? { "Retry-After": "1" } : {} });
+    }
+    return r2.fetcher(request);
+  };
+  const waits = [];
+  const client = createR2(r2Config(r2Env), "preview", fetcher, { sleep: async (ms) => { waits.push(ms); } });
+  await client.putPhoto("photos/a.jpg", Buffer.from("x"), "image/jpeg");
+  await client.updateList((list) => addPhoto(list, photo("a")));
+  assert.deepEqual(r2.list("preview").photos.map((p) => p.id), ["a"]);
+  assert.equal(waits.length, 3);
+  assert.equal(waits[1], 1000, "honors Retry-After");
+});
+
+test("persistent throttling eventually reports the gallery as busy", async () => {
+  const r2 = fakeR2();
+  const fetcher = (request) => (request.method === "PUT" ? new Response("SlowDown", { status: 429 }) : r2.fetcher(request));
+  const client = createR2(r2Config(r2Env), "preview", fetcher, { sleep: async () => {} });
+  await assert.rejects(client.updateList((list) => addPhoto(list, photo("a"))), (error) => error.status === 503 && /busy/.test(error.message));
+});

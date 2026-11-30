@@ -84,7 +84,7 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
         <DialogTitle>Change categories for {plural(chosen.length, "photo")}</DialogTitle>
         <DialogDescription>Other categories on each photo stay as they are.</DialogDescription>
         <div className="space-y-6">
-          <CategoryPicker description="selected photos" categories={categories} selected={add} onChange={setAdd} onAdd={onAdd} disabled={busy} legend="Add to every selected photo" />
+          <CategoryPicker description="selected photos" categories={categories} selected={add} onChange={names => { setAdd(names); setRemove(previous => previous.filter(r => !names.some(n => same(n, r)))); }} onAdd={onAdd} disabled={busy} legend="Add to every selected photo" />
           {used.length > 0 && <fieldset disabled={busy} aria-label="Remove from selected photos" className="space-y-3">
             <legend className="text-sm font-medium mb-2">Remove from every selected photo</legend>
             <div className="flex flex-wrap gap-2">{used.map(c => {

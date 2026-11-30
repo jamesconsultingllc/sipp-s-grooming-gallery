@@ -128,6 +128,34 @@ test("removing takes the photo off the list and deletes its file", async () => {
   assert.equal((await galleryDelete(json({ id: photo.id }), context(), options)).status, 404);
 });
 
+test("two rotations at once can't silently lose one", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;
+  const results = await Promise.all([90, 90].map((degrees) => galleryRotate(json({ id: photo.id, degrees }), context(), options)));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  const [saved] = r2.list("production").photos;
+  assert.deepEqual([saved.width, saved.height], [20, 30]);
+  assert.deepEqual([...r2.objects.keys()].filter((key) => key.includes("/photos/")), [`production/${saved.file}`], "no orphaned files");
+});
+
+test("a removal still succeeds when the file cleanup fails", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg()), context(), options)).jsonBody;
+  const fetcher = (request) => (request.method === "DELETE" ? new Response("InternalError", { status: 500 }) : r2.fetcher(request));
+  const response = await galleryDelete(json({ id: photo.id }), context(), { ...options, fetcher });
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  assert.deepEqual(r2.list("production").photos, []);
+});
+
+test('"All" is reserved for the show-everything filter', async () => {
+  const { options } = setup();
+  const response = await galleryUpload(upload(await jpeg(), { categories: ["all"] }), context(), options);
+  assert.equal(response.status, 400);
+  assert.match(response.jsonBody.error, /reserved/);
+  await galleryUpload(upload(await jpeg(), { categories: ["Kids"] }), context(), options);
+  assert.equal((await galleryRenameCategory(json({ from: "Kids", to: "ALL" }), context(), options)).status, 400);
+});
+
 test("bulk removal takes several photos off the list in one save and deletes their files", async () => {
   const { r2, options } = setup();
   const ids = [];

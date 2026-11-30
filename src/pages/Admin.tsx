@@ -5,7 +5,7 @@ import { ArrowLeft, LogIn, LogOut, ShieldCheck, RefreshCw } from "lucide-react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { checkSession, environment, expiredMessage, getCategories, matchesCategory, SessionExpiredError, useGalleryPhotos } from "@/lib/gallery-photos";
+import { allCategories, checkSession, environment, expiredMessage, getCategories, matchesCategory, SessionExpiredError, useGalleryPhotos } from "@/lib/gallery-photos";
 import UploadBatch from "@/components/gallery/UploadBatch";
 import PublishedPhoto from "@/components/gallery/PublishedPhoto";
 import RenameCategory from "@/components/gallery/RenameCategory";
@@ -22,7 +22,7 @@ async function readAccess() {
 }
 function AdminTools({ expire }: { expire: () => void }) {
   const gallery = useGalleryPhotos();
-  const [added, setAdded] = useState<string[]>([]), [search, setSearch] = useState(""), [filter, setFilter] = useState("All"), [notice, setNotice] = useState(""), [picked, setPicked] = useState<Set<string>>(new Set());
+  const [added, setAdded] = useState<string[]>([]), [search, setSearch] = useState(""), [filter, setFilter] = useState(allCategories), [notice, setNotice] = useState(""), [picked, setPicked] = useState<Set<string>>(new Set());
   const photos = gallery.data ?? [];
   const categories = getCategories([...photos, { categories: added }]);
   const used = getCategories(photos).filter(c => photos.some(p => p.categories.some(n => n.toLowerCase() === c.toLowerCase())));

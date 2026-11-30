@@ -8,6 +8,10 @@ export const transformsEnabled = import.meta.env.VITE_IMAGE_TRANSFORMS === "true
 export const galleryKey = ["gallery-photos", environment] as const;
 export const builtInCategories = ["Fades", "Beards", "Shop", "Sipp", "Design"];
 export const categoryPattern = /^[A-Za-z0-9](?:[A-Za-z0-9 &'-]{0,28}[A-Za-z0-9])?$/;
+/** "All" is the galleries' show-everything filter, so it can't also be a category (the API rejects it too). */
+export const allCategories = "All";
+export const reservedMessage = `"${allCategories}" is reserved for showing every photo. Choose another name.`;
+export const isReservedCategory = (name: string) => name.toLowerCase() === allCategories.toLowerCase();
 export const normalizeCategory = (name: string) => name.trim().replace(/ +/g, " ");
 export function canonicalCategory(name: string, existing: string[]) {
   const normalized = normalizeCategory(name);
@@ -16,7 +20,7 @@ export function canonicalCategory(name: string, existing: string[]) {
 export const cropSchema = z.object({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative(), width: z.number().int().positive(), height: z.number().int().positive() });
 export const detailsSchema = z.object({
   alt: z.string().trim().min(1, "Add a description.").max(160, "Descriptions must be 160 characters or fewer."),
-  categories: z.array(z.string().regex(categoryPattern)).min(1, "Choose at least one category.").max(5, "Choose up to 5 categories.")
+  categories: z.array(z.string().regex(categoryPattern).refine(c => !isReservedCategory(c), reservedMessage)).min(1, "Choose at least one category.").max(5, "Choose up to 5 categories.")
     .refine(c => new Set(c.map(n => n.toLowerCase())).size === c.length, "Categories must be unique.")
     .refine(c => c.every(n => n === normalizeCategory(n)), "Normalize category names."),
 });
@@ -36,8 +40,8 @@ export function checkSession(response: Response) {
 }
 export type GalleryData = { photos: GalleryPhoto[]; importedBuiltIns: boolean };
 export async function readGallery(): Promise<GalleryData> {
-  const response = await fetch(`${imagesUrl}/${environment}/gallery.json`, { cache: "no-store", redirect: "manual" });
-  checkSession(response);
+  // Served by the public images host, not Azure sign-in, so failures here are loading errors, never expired sessions.
+  const response = await fetch(`${imagesUrl}/${environment}/gallery.json`, { cache: "no-store" });
   if (response.status === 404) return { photos: [], importedBuiltIns: false };
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -59,7 +63,7 @@ export function getCategories(photos: Pick<GalleryPhoto, "categories">[]) {
   return [...builtInCategories, ...names.slice(builtInCategories.length).sort((a, b) => a.localeCompare(b))];
 }
 export function matchesCategory(photo: Pick<GalleryPhoto, "categories">, filter: string) {
-  return filter === "All" || photo.categories.some(c => c.toLowerCase() === filter.toLowerCase());
+  return filter === allCategories || photo.categories.some(c => c.toLowerCase() === filter.toLowerCase());
 }
 export function photoUrl(photo: PublicPhoto, size: 600 | 1600 = 600) {
   const url = photo.src ?? `${imagesUrl}/${environment}/${photo.file}`;

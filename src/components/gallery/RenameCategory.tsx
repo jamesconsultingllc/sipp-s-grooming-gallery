@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { canonicalCategory, categoryPattern, galleryKey, normalizeCategory } from "@/lib/gallery-photos";
+import { canonicalCategory, categoryPattern, galleryKey, isReservedCategory, normalizeCategory, reservedMessage } from "@/lib/gallery-photos";
 import { galleryRequest } from "@/lib/gallery-uploads";
 export default function RenameCategory({ used, categories, onError }: { used: string[]; categories: string[]; onError: (error: unknown) => void }) {
   const [from, setFrom] = useState(""), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
@@ -10,6 +10,7 @@ export default function RenameCategory({ used, categories, onError }: { used: st
   const rename = async () => {
     const name = canonicalCategory(to, categories);
     if (!categoryPattern.test(name)) { setError("Use a valid category name with 1–30 characters."); return; }
+    if (isReservedCategory(name)) { setError(reservedMessage); return; }
     setBusy(true); setError(""); setMessage("");
     try { const data = await galleryRequest("gallery-rename-category", { from, to: name }); setMessage(`Renamed ${from} to ${data.category} on ${data.changed} photos.`); setFrom(""); setTo(""); await client.invalidateQueries({ queryKey: galleryKey }); }
     catch (e) { setError(e instanceof Error ? e.message : "The category could not be renamed."); onError(e); } finally { setBusy(false); }

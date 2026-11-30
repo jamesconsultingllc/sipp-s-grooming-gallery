@@ -139,6 +139,8 @@ export const galleryRotate = adminAction("rotate", async (request, r2) => {
   try {
     updated = await r2.updateList((list) => {
       previous = list.photos.find((entry) => entry.id === id)?.file;
+      // Another change (e.g. a second rotate) replaced the file we rotated; saving would undo it.
+      if (previous && previous !== current.file) throw new GalleryError(409, "This photo was changed at the same time. Refresh and try again.");
       return replacePhotoFile(list, id, { file, width: image.width, height: image.height });
     });
   } catch (error) {
@@ -149,12 +151,13 @@ export const galleryRotate = adminAction("rotate", async (request, r2) => {
   return { photo: updated.photos.find((entry) => entry.id === id) };
 });
 
-export const galleryDelete = adminAction("delete", async (request, r2) => {
+export const galleryDelete = adminAction("delete", async (request, r2, context) => {
   const body = await readJson(request);
   const id = photoId(body.id);
   // Remove it from the list first so it disappears from the gallery immediately.
   const { photo } = await r2.updateList((list) => removePhoto(list, id));
-  await r2.deletePhoto(photo.file);
+  // The removal is already saved; a file that fails to delete only costs a little storage.
+  await r2.deletePhoto(photo.file).catch((error) => context.warn(`Couldn't delete ${photo.file}.`, error));
   return { id };
 });
 

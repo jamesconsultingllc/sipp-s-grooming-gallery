@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Plus, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { canonicalCategory, categoryPattern, normalizeCategory } from "@/lib/gallery-photos";
+import { canonicalCategory, categoryPattern, isReservedCategory, normalizeCategory, reservedMessage } from "@/lib/gallery-photos";
 
 type Props = { description: string; categories: string[]; selected: string[]; onChange: (names: string[]) => void; onAdd: (name: string) => void; disabled?: boolean; legend?: string };
 export default function CategoryPicker({ description, categories, selected, onChange, onAdd, disabled, legend = "Categories" }: Props) {
@@ -11,6 +11,7 @@ export default function CategoryPicker({ description, categories, selected, onCh
   const add = () => {
     const normalized = normalizeCategory(name);
     if (!categoryPattern.test(normalized)) { setError("Use 1–30 characters: letters, numbers, spaces, &, ' or -. Start and end with a letter or number."); return; }
+    if (isReservedCategory(normalized)) { setError(reservedMessage); return; }
     const canonical = canonicalCategory(normalized, categories);
     if (!selected.some(c => c.toLowerCase() === canonical.toLowerCase())) {
       if (selected.length >= 5) { setError("Choose up to 5 categories."); return; }

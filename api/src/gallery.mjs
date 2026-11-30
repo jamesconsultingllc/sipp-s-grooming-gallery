@@ -17,10 +17,18 @@ export class GalleryError extends Error {
   }
 }
 
+/** "All" is the galleries' show-everything filter, so it can't also be a category. */
+export const RESERVED_CATEGORY = "All";
+const reservedMessage = `"${RESERVED_CATEGORY}" is reserved for showing every photo. Choose another category name.`;
+
 export function normalizeCategory(value) {
   if (typeof value !== "string") return null;
   const category = value.trim().replace(/\s+/g, " ");
   return categoryPattern.test(category) ? category : null;
+}
+
+function assertNotReserved(category) {
+  if (category.toLowerCase() === RESERVED_CATEGORY.toLowerCase()) throw new GalleryError(400, reservedMessage);
 }
 
 /**
@@ -33,6 +41,7 @@ export function normalizeCategories(values, existing = []) {
   for (const value of values) {
     const category = normalizeCategory(value);
     if (!category) throw new GalleryError(400, "Category names must be 1-30 letters, numbers, spaces, &, ' or -.");
+    assertNotReserved(category);
     const spelling = [...result, ...existing].find((known) => known.toLowerCase() === category.toLowerCase()) ?? category;
     if (!result.some((known) => known.toLowerCase() === spelling.toLowerCase())) result.push(spelling);
   }
@@ -125,6 +134,7 @@ export function renameCategory(manifest, from, to, now = new Date().toISOString(
   const source = normalizeCategory(from);
   const target = normalizeCategory(to);
   if (!source || !target) throw new GalleryError(400, "Category names must be 1-30 letters, numbers, spaces, &, ' or -.");
+  assertNotReserved(target);
   const matches = (category) => category.toLowerCase() === source.toLowerCase();
   if (!manifest.photos.some((photo) => photo.categories.some(matches))) {
     throw new GalleryError(404, `No uploaded photos use the category "${source}".`);

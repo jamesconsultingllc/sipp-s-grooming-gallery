@@ -217,3 +217,48 @@ test("selects all shown photos and removes them after confirmation", async () =>
   expect(await screen.findByText("Removed 2 photos from the gallery.")).toBeInTheDocument();
   expect(body("gallery-bulk-delete")).toEqual({ ids: [photo.id, second.id] });
 });
+
+test("adding a category clears it from the removal list", async () => {
+  handler = twoPhotos(url => url.endsWith("gallery-bulk-categories") ? json({ changed: 1, environment: "preview" }) : undefined);
+  view(<Admin />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Sharp fade" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change categories" }));
+  fireEvent.click(await screen.findByLabelText("Remove Kids from selected photos"));
+  fireEvent.click(screen.getByLabelText("Kids for selected photos"));
+  fireEvent.click(screen.getByLabelText("Design for selected photos"));
+  expect(screen.getByLabelText("Remove Kids from selected photos")).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Apply to 1 photo" }));
+  await screen.findByText("Updated categories on 1 photo.");
+  expect(body("gallery-bulk-categories")).toEqual({ ids: [photo.id], add: ["Kids", "Design"], remove: [] });
+});
+
+test("a storage error loading the list is not treated as an expired session", async () => {
+  handler = url => url.endsWith("gallery.json") ? new Response("Forbidden", { status: 403 }) : undefined;
+  view(<Admin />);
+  expect(await screen.findByText("The gallery could not be loaded. Please try again.")).toBeInTheDocument();
+  expect(screen.queryByText("Your administrator session has expired. Sign in again.")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Choose photos to upload")).toBeInTheDocument();
+});
+
+test('"All" can\'t be used as a category name', async () => {
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" })] } });
+  fireEvent.change(screen.getByLabelText("New category for one.jpg"), { target: { value: "all" } });
+  fireEvent.click(screen.getByLabelText("Add category for one.jpg"));
+  expect(screen.getByText(/"All" is reserved/)).toBeInTheDocument();
+});
+
+test("a failed refresh after the import doesn't show built-in photos twice", async () => {
+  const imported = { ...photo, id: "00000000-0000-4000-8000-000000000001", alt: "Precision skin fade", categories: ["Fades"] };
+  let fail = false;
+  handler = url => url.endsWith("gallery.json") ? (fail ? json({}, 500) : json({ version: 1, importedBuiltIns: true, photos: [imported] })) : undefined;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><PublicGallery /></MemoryRouter></QueryClientProvider>);
+  await screen.findByLabelText("View Precision skin fade");
+  fail = true;
+  await client.refetchQueries();
+  await waitFor(() => expect(client.getQueryState(["gallery-photos", "preview"])?.status).toBe("error"));
+  expect(await screen.findAllByLabelText("View Precision skin fade")).toHaveLength(1);
+  expect(screen.getByLabelText("View High taper fade")).toBeInTheDocument();
+});

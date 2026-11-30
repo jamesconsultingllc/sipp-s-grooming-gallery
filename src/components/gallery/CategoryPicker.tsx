@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { canonicalCategory, categoryPattern, normalizeCategory } from "@/lib/gallery-photos";
 
-type Props = { description: string; categories: string[]; selected: string[]; onChange: (names: string[]) => void; onAdd: (name: string) => void; disabled?: boolean };
-export default function CategoryPicker({ description, categories, selected, onChange, onAdd, disabled }: Props) {
+type Props = { description: string; categories: string[]; selected: string[]; onChange: (names: string[]) => void; onAdd: (name: string) => void; disabled?: boolean; legend?: string };
+export default function CategoryPicker({ description, categories, selected, onChange, onAdd, disabled, legend = "Categories" }: Props) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const add = () => {
@@ -19,7 +19,7 @@ export default function CategoryPicker({ description, categories, selected, onCh
     onAdd(canonical); setName(""); setError("");
   };
   return <fieldset disabled={disabled} aria-label={`Categories for ${description}`} className="space-y-3 min-w-0">
-    <legend className="text-sm font-medium mb-2">Categories <span className="text-muted-foreground">{selected.length}/5</span></legend>
+    <legend className="text-sm font-medium mb-2">{legend} <span className="text-muted-foreground">{selected.length}/5</span></legend>
     <div className="flex flex-wrap gap-2">{categories.map(category => {
       const pressed = selected.some(c => c.toLowerCase() === category.toLowerCase());
       return <Button type="button" size="sm" variant={pressed ? "default" : "outline"} key={category} aria-pressed={pressed} aria-label={`${category} for ${description}`} disabled={disabled || (!pressed && selected.length >= 5)}

@@ -178,3 +178,42 @@ test("null principal has no administrator tools", async () => {
   await screen.findByRole("link", { name: "Sign in" });
   expect(screen.queryByText("Upload photos")).not.toBeInTheDocument();
 });
+
+const second = { ...photo, id: "33333333-3333-4333-8333-333333333333", file: "photos/b.jpg", alt: "Beard trim", categories: ["Beards"] };
+const twoPhotos = (extra: Handler = () => undefined): Handler => (url, init) => extra(url, init) ?? (url.endsWith("gallery.json") ? json({ version: 1, photos: [photo, second] }) : undefined);
+const body = (path: string) => JSON.parse(String(calls(path)[0][1]?.body));
+
+test("changes categories on several selected photos at once", async () => {
+  handler = twoPhotos(url => url.endsWith("gallery-bulk-categories") ? json({ changed: 2, environment: "preview" }) : undefined);
+  view(<Admin />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Sharp fade" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Beard trim" }));
+  expect(screen.getByText("2 selected")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Change categories" }));
+  fireEvent.click(await screen.findByLabelText("Design for selected photos"));
+  fireEvent.click(screen.getByLabelText("Remove Kids from selected photos"));
+  fireEvent.click(screen.getByRole("button", { name: "Apply to 2 photos" }));
+  expect(await screen.findByText("Updated categories on 2 photos.")).toBeInTheDocument();
+  expect(body("gallery-bulk-categories")).toEqual({ ids: [photo.id, second.id], add: ["Design"], remove: ["Kids"] });
+});
+
+test("won't leave a selected photo without categories", async () => {
+  handler = twoPhotos();
+  view(<Admin />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Beard trim" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change categories" }));
+  fireEvent.click(await screen.findByLabelText("Remove Beards from selected photos"));
+  expect(screen.getByText(/1 photo would have no categories left/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Apply to 1 photo" })).toBeDisabled();
+});
+
+test("selects all shown photos and removes them after confirmation", async () => {
+  handler = twoPhotos(url => url.endsWith("gallery-bulk-delete") ? json({ ids: [photo.id, second.id], environment: "preview" }) : undefined);
+  view(<Admin />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select all 2 shown photos" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove 2" }));
+  expect(calls("gallery-bulk-delete")).toHaveLength(0);
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove 2 photos" }));
+  expect(await screen.findByText("Removed 2 photos from the gallery.")).toBeInTheDocument();
+  expect(body("gallery-bulk-delete")).toEqual({ ids: [photo.id, second.id] });
+});

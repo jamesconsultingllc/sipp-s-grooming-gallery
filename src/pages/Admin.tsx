@@ -9,6 +9,7 @@ import { checkSession, environment, expiredMessage, getCategories, matchesCatego
 import UploadBatch from "@/components/gallery/UploadBatch";
 import PublishedPhoto from "@/components/gallery/PublishedPhoto";
 import RenameCategory from "@/components/gallery/RenameCategory";
+import BulkActions from "@/components/gallery/BulkActions";
 import { logoutUrl } from "@/lib/admin-session";
 const loginUrl = "/.auth/login/aad?post_login_redirect_uri=/admin";
 async function readAccess() {
@@ -21,7 +22,7 @@ async function readAccess() {
 }
 function AdminTools({ expire }: { expire: () => void }) {
   const gallery = useGalleryPhotos();
-  const [added, setAdded] = useState<string[]>([]), [search, setSearch] = useState(""), [filter, setFilter] = useState("All"), [notice, setNotice] = useState("");
+  const [added, setAdded] = useState<string[]>([]), [search, setSearch] = useState(""), [filter, setFilter] = useState("All"), [notice, setNotice] = useState(""), [picked, setPicked] = useState<Set<string>>(new Set());
   const photos = gallery.data ?? [];
   const categories = getCategories([...photos, { categories: added }]);
   const used = getCategories(photos).filter(c => photos.some(p => p.categories.some(n => n.toLowerCase() === c.toLowerCase())));
@@ -29,11 +30,13 @@ function AdminTools({ expire }: { expire: () => void }) {
   const onError = (e: unknown) => { if (e instanceof SessionExpiredError) expire(); };
   if (gallery.error instanceof SessionExpiredError) return <SessionNotice />;
   const filtered = photos.filter(p => matchesCategory(p, filter) && p.alt.toLowerCase().includes(search.toLowerCase()));
+  const select = (id: string, on: boolean) => setPicked(previous => { const next = new Set(previous); if (on) next.add(id); else next.delete(id); return next; });
   return <><UploadBatch categories={categories} onAdd={add} onError={onError} /><RenameCategory used={used} categories={categories} onError={onError} />
-    <section className="py-8" aria-labelledby="published-heading"><div className="flex flex-wrap justify-between items-center gap-3 mb-5"><h2 id="published-heading" className="text-2xl text-primary">Published photos <span className="text-muted-foreground text-lg">{photos.length}</span></h2><Button variant="ghost" size="icon" aria-label="Refresh published photos" onClick={() => { void gallery.refetch(); }}><RefreshCw /></Button></div>
+    <section className={`py-8 ${picked.size ? "pb-32" : ""}`} aria-labelledby="published-heading"><div className="flex flex-wrap justify-between items-center gap-3 mb-5"><h2 id="published-heading" className="text-2xl text-primary">Published photos <span className="text-muted-foreground text-lg">{photos.length}</span></h2><Button variant="ghost" size="icon" aria-label="Refresh published photos" onClick={() => { void gallery.refetch(); }}><RefreshCw /></Button></div>
       <div className="grid sm:grid-cols-2 gap-3 mb-5"><Input value={search} onChange={e => setSearch(e.target.value)} aria-label="Search published photos" placeholder="Search descriptions" /><select className="h-10 rounded-md border border-input bg-background px-3 text-sm" aria-label="Filter published photos by category" value={filter} onChange={e => setFilter(e.target.value)}><option>All</option>{categories.map(c => <option key={c}>{c}</option>)}</select></div>
       {notice && <p role="status" className="text-primary text-sm mb-4">{notice}</p>}
-      {gallery.isPending ? <p role="status" className="text-muted-foreground py-8">Loading photos…</p> : gallery.isError ? <div role="alert" className="text-destructive py-4">{gallery.error.message}</div> : !photos.length ? <p className="py-12 text-muted-foreground text-center">No uploaded photos yet.</p> : !filtered.length ? <p className="py-12 text-muted-foreground text-center">No matching photos.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">{filtered.map(photo => <PublishedPhoto key={photo.id} photo={photo} categories={categories} onAdd={add} onError={onError} onRemoved={() => setNotice("Removed from the gallery")} />)}</div>}
+      {photos.length > 0 && <BulkActions photos={photos} shown={filtered} selected={picked} categories={categories} onSelect={setPicked} onAdd={add} onError={onError} onDone={setNotice} />}
+      {gallery.isPending ? <p role="status" className="text-muted-foreground py-8">Loading photos…</p> : gallery.isError ? <div role="alert" className="text-destructive py-4">{gallery.error.message}</div> : !photos.length ? <p className="py-12 text-muted-foreground text-center">No uploaded photos yet.</p> : !filtered.length ? <p className="py-12 text-muted-foreground text-center">No matching photos.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">{filtered.map(photo => <PublishedPhoto key={photo.id} photo={photo} categories={categories} onAdd={add} onError={onError} onRemoved={() => { setNotice("Removed from the gallery"); select(photo.id, false); }} checked={picked.has(photo.id)} onSelect={on => select(photo.id, on)} />)}</div>}
     </section></>;
 }
 function SessionNotice() { return <div className="py-12 space-y-5"><p role="alert" className="text-destructive">{expiredMessage}</p><Button asChild><a href={loginUrl}><LogIn />Sign in</a></Button></div>; }

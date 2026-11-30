@@ -144,3 +144,59 @@ export function renameCategory(manifest, from, to, now = new Date().toISOString(
   });
   return { manifest: { ...manifest, photos }, changed, category: spelling };
 }
+
+/** Most photos one bulk request may change, which keeps each request well inside the Functions time limit. */
+export const MAX_BULK = 100;
+
+/** Validates the photo ids for a bulk change: 1-MAX_BULK UUIDs, duplicates removed. */
+export function bulkIds(values) {
+  if (!Array.isArray(values) || !values.length) throw new GalleryError(400, "Select at least one photo.");
+  if (values.length > MAX_BULK) throw new GalleryError(400, `Select at most ${MAX_BULK} photos at a time.`);
+  if (!values.every((id) => typeof id === "string" && photoIdPattern.test(id))) throw new GalleryError(400, "That isn't an uploaded gallery photo.");
+  return [...new Set(values)];
+}
+
+/** Removes several photos. Ids no longer in the list are skipped (someone else already removed them). */
+export function removePhotos(manifest, ids) {
+  const wanted = new Set(ids);
+  const removed = manifest.photos.filter((photo) => wanted.has(photo.id));
+  if (!removed.length) throw new GalleryError(404, "Those photos aren't in the gallery anymore.");
+  return { manifest: { ...manifest, photos: manifest.photos.filter((photo) => !wanted.has(photo.id)) }, removed };
+}
+
+/**
+ * Adds and removes categories on several photos at once. Every photo must still have 1-MAX_CATEGORIES
+ * categories afterwards, otherwise nothing changes. Ids no longer in the list are skipped.
+ */
+export function changeCategories(manifest, ids, { add = [], remove = [] } = {}, now = new Date().toISOString()) {
+  if (!Array.isArray(add) || !Array.isArray(remove)) throw new GalleryError(400, "Choose categories to add or remove.");
+  const removing = remove.map((value) => {
+    const category = normalizeCategory(value);
+    if (!category) throw new GalleryError(400, "Category names must be 1-30 letters, numbers, spaces, &, ' or -.");
+    return category.toLowerCase();
+  });
+  const adding = add.length ? normalizeCategories(add, knownCategories(manifest)) : [];
+  if (!adding.length && !removing.length) throw new GalleryError(400, "Choose categories to add or remove.");
+  if (adding.some((category) => removing.includes(category.toLowerCase()))) {
+    throw new GalleryError(400, "A category can't be added and removed at the same time.");
+  }
+
+  const wanted = new Set(ids);
+  let changed = 0;
+  let found = 0;
+  const photos = manifest.photos.map((photo) => {
+    if (!wanted.has(photo.id)) return photo;
+    found++;
+    const categories = photo.categories.filter((category) => !removing.includes(category.toLowerCase()));
+    for (const category of adding) {
+      if (!categories.some((known) => known.toLowerCase() === category.toLowerCase())) categories.push(category);
+    }
+    if (!categories.length) throw new GalleryError(400, `"${photo.alt}" would have no categories left. Add a category or deselect it.`);
+    if (categories.length > MAX_CATEGORIES) throw new GalleryError(400, `"${photo.alt}" would have more than ${MAX_CATEGORIES} categories.`);
+    if (categories.length === photo.categories.length && categories.every((category, index) => category === photo.categories[index])) return photo;
+    changed++;
+    return { ...photo, categories, updatedAt: now };
+  });
+  if (!found) throw new GalleryError(404, "Those photos aren't in the gallery anymore.");
+  return { manifest: { ...manifest, photos }, changed };
+}

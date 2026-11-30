@@ -2,13 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
-  deploymentEnvironment, galleryDelete, galleryEdit, galleryRenameCategory, galleryRotate, galleryUpload, isAdmin, readUploadDetails,
+  deploymentEnvironment, galleryBulkCategories, galleryBulkDelete, galleryDelete, galleryEdit, galleryRenameCategory, galleryRotate, galleryUpload, isAdmin, readUploadDetails,
 } from "../src/handlers.mjs";
 import { MAX_IMAGE_BYTES } from "../src/gallery.mjs";
 import { fakeR2, r2Env } from "./fake-r2.mjs";
 
 const admin = Buffer.from(JSON.stringify({ userRoles: ["gallery_admin"] })).toString("base64");
-const context = () => ({ log() {}, error() {} });
+const context = () => ({ log() {}, error() {}, warn() {} });
 const jpeg = (width = 30, height = 20) => sharp({ create: { width, height, channels: 3, background: "blue" } }).jpeg().toBuffer();
 
 function upload(body, { alt = "Sipp's skin fade", categories = ["Fades", "Kids & Teens"], headers = {} } = {}) {
@@ -38,7 +38,7 @@ test("only gallery administrators can change the gallery", async () => {
   assert.equal(isAdmin(Buffer.from(JSON.stringify({ userRoles: ["authenticated"] })).toString("base64")), false);
   assert.equal(isAdmin(admin), true);
   const { r2, options } = setup();
-  for (const handler of [galleryUpload, galleryEdit, galleryRotate, galleryDelete, galleryRenameCategory]) {
+  for (const handler of [galleryUpload, galleryEdit, galleryRotate, galleryDelete, galleryRenameCategory, galleryBulkDelete, galleryBulkCategories]) {
     assert.equal((await handler(json({}, null), context(), options)).status, 403);
   }
   assert.deepEqual(r2.log, [], "nothing reaches storage");
@@ -126,6 +126,45 @@ test("removing takes the photo off the list and deletes its file", async () => {
   assert.deepEqual(r2.list("production").photos, []);
   assert.ok(!r2.objects.has(`production/${photo.file}`));
   assert.equal((await galleryDelete(json({ id: photo.id }), context(), options)).status, 404);
+});
+
+test("bulk removal takes several photos off the list in one save and deletes their files", async () => {
+  const { r2, options } = setup();
+  const ids = [];
+  for (const alt of ["One", "Two", "Three"]) ids.push((await galleryUpload(upload(await jpeg(), { alt }), context(), options)).jsonBody.photo.id);
+  const files = r2.list("production").photos.map((p) => p.file);
+  const saves = r2.log.filter((entry) => entry.method === "PUT" && entry.key.endsWith("gallery.json")).length;
+  const response = await galleryBulkDelete(json({ ids: [ids[0], ids[2], ids[0]] }), context(), options);
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  assert.deepEqual(response.jsonBody.ids.sort(), [ids[0], ids[2]].sort());
+  assert.deepEqual(r2.list("production").photos.map((p) => p.alt), ["Two"]);
+  assert.equal(r2.log.filter((entry) => entry.method === "PUT" && entry.key.endsWith("gallery.json")).length, saves + 1);
+  assert.deepEqual(files.filter((file) => r2.objects.has(`production/${file}`)).length, 1);
+  assert.equal((await galleryBulkDelete(json({ ids: [ids[0]] }), context(), options)).status, 404);
+  assert.equal((await galleryBulkDelete(json({ ids: [] }), context(), options)).status, 400);
+  assert.equal((await galleryBulkDelete(json({ ids: ["../gallery.json"] }), context(), options)).status, 400);
+  assert.equal((await galleryBulkDelete(json({ ids: Array(101).fill(ids[1]) }), context(), options)).status, 400);
+});
+
+test("bulk category changes add and remove categories, all or nothing", async () => {
+  const { r2, options } = setup();
+  const a = (await galleryUpload(upload(await jpeg(), { alt: "A", categories: ["Fades", "Kids"] }), context(), options)).jsonBody.photo.id;
+  const b = (await galleryUpload(upload(await jpeg(), { alt: "B", categories: ["Kids"] }), context(), options)).jsonBody.photo.id;
+  const c = (await galleryUpload(upload(await jpeg(), { alt: "C", categories: ["Shop"] }), context(), options)).jsonBody.photo.id;
+  const categories = () => Object.fromEntries(r2.list("production").photos.map((p) => [p.alt, p.categories]));
+
+  let response = await galleryBulkCategories(json({ ids: [a, b], add: ["design", "fades"], remove: ["kids"] }), context(), options);
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  assert.equal(response.jsonBody.changed, 2);
+  assert.deepEqual(categories(), { A: ["Fades", "design"], B: ["design", "Fades"], C: ["Shop"] });
+
+  response = await galleryBulkCategories(json({ ids: [b, c], remove: ["Shop"] }), context(), options);
+  assert.equal(response.status, 400);
+  assert.match(response.jsonBody.error, /"C" would have no categories left/);
+  assert.deepEqual(categories().B, ["design", "Fades"], "nothing changed");
+  assert.equal((await galleryBulkCategories(json({ ids: [a] }), context(), options)).status, 400);
+  assert.equal((await galleryBulkCategories(json({ ids: [a], add: ["Kids"], remove: ["kids"] }), context(), options)).status, 400);
+  assert.equal((await galleryBulkCategories(json({ ids: [a], add: ["B1", "B2", "B3", "B4"] }), context(), options)).status, 400);
 });
 
 test("renaming a category updates every photo, merging duplicates", async () => {

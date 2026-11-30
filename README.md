@@ -12,6 +12,8 @@ site immediately, with no redeploy.
 - **Edit**: change a published photo's description and categories.
 - **Rotate**: turn a photo left or right.
 - **Remove**: delete a photo after confirming.
+- **Change several at once**: tick photos (or *Select all shown* after searching or filtering),
+  then add or remove categories on all of them, or remove them all after confirming.
 - **Rename or merge a category**: rename a category on every photo at once; choosing an
   existing category's name merges the two.
 

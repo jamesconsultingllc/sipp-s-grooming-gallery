@@ -2,8 +2,8 @@ import { app } from "@azure/functions";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
-  GalleryError, MAX_IMAGE_BYTES, addPhoto, editPhoto, normalizeCategories, normalizeDescription, photoIdPattern,
-  processImage, removePhoto, renameCategory, replacePhotoFile,
+  GalleryError, MAX_IMAGE_BYTES, addPhoto, bulkIds, changeCategories, editPhoto, normalizeCategories, normalizeDescription,
+  photoIdPattern, processImage, removePhoto, removePhotos, renameCategory, replacePhotoFile,
 } from "./gallery.mjs";
 import { createR2, r2Config } from "./r2.mjs";
 
@@ -158,6 +158,24 @@ export const galleryDelete = adminAction("delete", async (request, r2) => {
   return { id };
 });
 
+export const galleryBulkDelete = adminAction("bulk delete", async (request, r2, context) => {
+  const ids = bulkIds((await readJson(request)).ids);
+  const { removed } = await r2.updateList((list) => removePhotos(list, ids));
+  // The list no longer shows them; a file that fails to delete only costs a little storage.
+  const results = await Promise.allSettled(removed.map((photo) => r2.deletePhoto(photo.file)));
+  results.forEach((result, index) => {
+    if (result.status === "rejected") context.warn(`Couldn't delete ${removed[index].file}.`, result.reason);
+  });
+  return { ids: removed.map((photo) => photo.id) };
+});
+
+export const galleryBulkCategories = adminAction("bulk category change", async (request, r2) => {
+  const body = await readJson(request);
+  const ids = bulkIds(body.ids);
+  const { changed } = await r2.updateList((list) => changeCategories(list, ids, { add: body.add, remove: body.remove }));
+  return { changed };
+});
+
 export const galleryRenameCategory = adminAction("category rename", async (request, r2) => {
   const body = await readJson(request);
   const { changed, category } = await r2.updateList((list) => renameCategory(list, body.from, body.to));
@@ -170,6 +188,8 @@ for (const [name, route, handler] of [
   ["galleryRotate", "gallery-rotate", galleryRotate],
   ["galleryDelete", "gallery-delete", galleryDelete],
   ["galleryRenameCategory", "gallery-rename-category", galleryRenameCategory],
+  ["galleryBulkDelete", "gallery-bulk-delete", galleryBulkDelete],
+  ["galleryBulkCategories", "gallery-bulk-categories", galleryBulkCategories],
 ]) {
   app.http(name, { route, methods: ["POST"], authLevel: "anonymous", handler: (request, context) => handler(request, context) });
 }

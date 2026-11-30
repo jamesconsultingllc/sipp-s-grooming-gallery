@@ -1,0 +1,118 @@
+import { useState } from "react";
+import { Check, Tags, Trash2, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { galleryKey, type GalleryPhoto } from "@/lib/gallery-photos";
+import { galleryRequest } from "@/lib/gallery-uploads";
+import CategoryPicker from "./CategoryPicker";
+
+/** The API accepts up to 100 photos per bulk request. */
+const BATCH = 100;
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** What each photo's categories would become; mirrors changeCategories in api/src/gallery.mjs. */
+function previewCategories(photo: Pick<GalleryPhoto, "categories">, add: string[], remove: string[]) {
+  const result = photo.categories.filter(c => !remove.some(r => same(r, c)));
+  for (const c of add) if (!result.some(r => same(r, c))) result.push(c);
+  return result;
+}
+
+type Props = {
+  photos: GalleryPhoto[]; shown: GalleryPhoto[]; selected: Set<string>; categories: string[];
+  onSelect: (ids: Set<string>) => void; onAdd: (name: string) => void; onError: (error: unknown) => void; onDone: (message: string) => void;
+};
+export default function BulkActions({ photos, shown, selected, categories, onSelect, onAdd, onError, onDone }: Props) {
+  const client = useQueryClient();
+  const [editing, setEditing] = useState(false), [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [add, setAdd] = useState<string[]>([]), [remove, setRemove] = useState<string[]>([]);
+  const chosen = photos.filter(p => selected.has(p.id));
+  const allShown = shown.length > 0 && shown.every(p => selected.has(p.id));
+  const used = categories.filter(c => chosen.some(p => p.categories.some(n => same(n, c))));
+  const empty = chosen.filter(p => !previewCategories(p, add, remove).length);
+  const tooMany = chosen.filter(p => previewCategories(p, add, remove).length > 5);
+
+  const run = async (path: string, body: (ids: string[]) => object) => {
+    setBusy(true); setError("");
+    const ids = chosen.map(p => p.id);
+    try {
+      for (let i = 0; i < ids.length; i += BATCH) await galleryRequest(path, body(ids.slice(i, i + BATCH)));
+      return true;
+    } catch (e) { setError(e instanceof Error ? e.message : "The change could not be completed."); onError(e); return false; }
+    finally { setBusy(false); await client.invalidateQueries({ queryKey: galleryKey }); }
+  };
+  const applyCategories = async () => {
+    const count = chosen.length;
+    if (await run("gallery-bulk-categories", ids => ({ ids, add, remove }))) { setEditing(false); done(`Updated categories on ${plural(count, "photo")}.`); }
+  };
+  const removeSelected = async () => {
+    const count = chosen.length;
+    if (await run("gallery-bulk-delete", ids => ({ ids }))) { onSelect(new Set()); done(`Removed ${plural(count, "photo")} from the gallery.`); }
+  };
+  // The page notice sits above the photos, which may be scrolled out of view, so confirm with a toast too.
+  const done = (message: string) => { onDone(message); toast.success(message); };
+  const toggleAll = (checked: boolean) => {
+    const next = new Set(selected);
+    shown.forEach(p => (checked ? next.add(p.id) : next.delete(p.id)));
+    onSelect(next);
+  };
+
+  return <>
+    <div className="flex flex-wrap items-center gap-3 mb-5">
+      <label className="flex items-center gap-2 text-sm cursor-pointer min-h-10">
+        <Checkbox checked={allShown} disabled={!shown.length || busy} onCheckedChange={value => toggleAll(value === true)} aria-label={`Select all ${plural(shown.length, "shown photo")}`} />
+        Select all shown
+      </label>
+      {!chosen.length && <p className="text-sm text-muted-foreground">Or tick photos to change several at once.</p>}
+    </div>
+    {chosen.length > 0 && <div role="region" aria-label="Selected photos" className="fixed inset-x-0 bottom-0 z-40 border-t border-primary bg-background/95 backdrop-blur shadow-[0_-8px_24px_rgba(0,0,0,0.5)] pb-[env(safe-area-inset-bottom)]">
+      <div className="container mx-auto max-w-5xl flex flex-wrap items-center gap-2 px-4 py-3">
+        <p className="text-sm font-medium mr-auto" aria-live="polite">{chosen.length} selected</p>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => { setAdd([]); setRemove([]); setError(""); setEditing(true); }}><Tags aria-hidden="true" />Change categories</Button>
+        <Button size="sm" variant="outline" className="text-destructive" disabled={busy} onClick={() => { setError(""); setConfirm(true); }}><Trash2 aria-hidden="true" />Remove {chosen.length}</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => onSelect(new Set())} aria-label="Clear selection"><X aria-hidden="true" />Clear</Button>
+        {error && !editing && <p role="alert" className="basis-full text-sm text-destructive">{error}</p>}
+      </div>
+    </div>}
+
+    <Dialog open={editing} onOpenChange={open => { if (!busy) setEditing(open); }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogTitle>Change categories for {plural(chosen.length, "photo")}</DialogTitle>
+        <DialogDescription>Other categories on each photo stay as they are.</DialogDescription>
+        <div className="space-y-6">
+          <CategoryPicker description="selected photos" categories={categories} selected={add} onChange={setAdd} onAdd={onAdd} disabled={busy} legend="Add to every selected photo" />
+          {used.length > 0 && <fieldset disabled={busy} aria-label="Remove from selected photos" className="space-y-3">
+            <legend className="text-sm font-medium mb-2">Remove from every selected photo</legend>
+            <div className="flex flex-wrap gap-2">{used.map(c => {
+              const pressed = remove.some(r => same(r, c));
+              return <Button key={c} type="button" size="sm" variant={pressed ? "destructive" : "outline"} aria-pressed={pressed} aria-label={`Remove ${c} from selected photos`} disabled={add.some(a => same(a, c))}
+                onClick={() => setRemove(pressed ? remove.filter(r => !same(r, c)) : [...remove, c])} className="max-w-full whitespace-normal h-auto min-h-10 break-words">{pressed && <Check aria-hidden="true" />} {c}</Button>;
+            })}</div>
+          </fieldset>}
+          {empty.length > 0 && <p role="alert" className="text-sm text-destructive">{plural(empty.length, "photo")} would have no categories left. Add a category or deselect {empty.length === 1 ? `“${empty[0].alt}”` : "them"}.</p>}
+          {tooMany.length > 0 && <p role="alert" className="text-sm text-destructive">{plural(tooMany.length, "photo")} would have more than 5 categories.</p>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>
+          <Button disabled={busy || (!add.length && !remove.length) || empty.length > 0 || tooMany.length > 0} onClick={() => { void applyCategories(); }}>{busy ? "Saving…" : `Apply to ${plural(chosen.length, "photo")}`}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <AlertDialog open={confirm} onOpenChange={setConfirm}>
+      <AlertDialogContent>
+        <AlertDialogTitle>Remove {plural(chosen.length, "photo")}?</AlertDialogTitle>
+        <AlertDialogDescription>They'll be removed from the gallery. This can't be undone.</AlertDialogDescription>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep them</AlertDialogCancel>
+          <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { void removeSelected(); }}>Yes, remove {plural(chosen.length, "photo")}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </>;
+}

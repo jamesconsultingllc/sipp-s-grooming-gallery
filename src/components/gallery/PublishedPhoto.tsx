@@ -2,13 +2,14 @@ import { useState } from "react";
 import { Pencil, RotateCcw, RotateCw, Trash2, Crop } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cropEnabled, detailsSchema, galleryKey, photoSchema, photoUrl, type GalleryData, type GalleryPhoto } from "@/lib/gallery-photos";
 import { galleryRequest } from "@/lib/gallery-uploads";
 import PhotoDetails from "./PhotoDetails";
 import CropEditor from "./CropEditor";
-export default function PublishedPhoto({ photo, categories, onAdd, onError, onRemoved }: { photo: GalleryPhoto; categories: string[]; onAdd: (name: string) => void; onError: (error: unknown) => void; onRemoved: () => void }) {
+export default function PublishedPhoto({ photo, categories, onAdd, onError, onRemoved, checked = false, onSelect }: { photo: GalleryPhoto; categories: string[]; onAdd: (name: string) => void; onError: (error: unknown) => void; onRemoved: () => void; checked?: boolean; onSelect?: (checked: boolean) => void }) {
   const client = useQueryClient();
   const [editing, setEditing] = useState(false), [confirm, setConfirm] = useState(false), [cropping, setCropping] = useState(false);
   const [alt, setAlt] = useState(photo.alt), [selected, setSelected] = useState(photo.categories);
@@ -26,8 +27,13 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
     finally { setBusy(false); }
   };
   const tool = (label: string, icon: React.ReactNode, action: () => void, destructive = false) => <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" aria-label={label} disabled={busy} onClick={action} className={destructive ? "text-destructive" : "text-primary"}>{icon}</Button></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
-  return <article className="border border-border bg-card rounded-md overflow-hidden min-w-0">
-    <img src={photoUrl(photo)} alt={photo.alt} width={photo.width} height={photo.height} className="w-full aspect-[4/3] object-cover" loading="lazy" />
+  return <article className={`border bg-card rounded-md overflow-hidden min-w-0 ${checked ? "border-primary ring-2 ring-primary" : "border-border"}`}>
+    <div className="relative">
+      <img src={photoUrl(photo)} alt={photo.alt} width={photo.width} height={photo.height} className="w-full aspect-[4/3] object-cover" loading="lazy" />
+      {onSelect && <label className="absolute top-2 left-2 flex h-10 w-10 items-center justify-center rounded-md bg-background/80 backdrop-blur cursor-pointer">
+        <Checkbox checked={checked} onCheckedChange={value => onSelect(value === true)} aria-label={`Select ${photo.alt}`} className="h-5 w-5" />
+      </label>}
+    </div>
     <div className="p-4 space-y-4">
       {editing ? <><PhotoDetails label={photo.alt} alt={alt} selected={selected} categories={categories} onAlt={setAlt} onCategories={setSelected} onAdd={onAdd} disabled={busy} />
         <div className="flex gap-2"><Button disabled={busy || !detailsSchema.safeParse({ alt, categories: selected }).success} aria-label={`Save changes to ${photo.alt}`} onClick={async () => { if (await change("gallery-edit", { id: photo.id, alt: alt.trim(), categories: selected }, "Saved")) setEditing(false); }}>Save</Button><Button variant="outline" disabled={busy} aria-label={`Cancel changes to ${photo.alt}`} onClick={() => setEditing(false)}>Cancel</Button></div></>

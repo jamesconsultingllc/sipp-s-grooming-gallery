@@ -154,6 +154,11 @@ npm run dev:swa   # http://localhost:4280/admin — sign in with any name and th
 Local runs always use the `preview/` folder in R2. Do not add an authentication bypass for local
 development.
 
+If the API fails to start with `Received RST_STREAM with code 2 ... Protocol error`, something on the
+machine is intercepting localhost traffic between the Functions host and its Node worker. Ad blockers
+and HTTPS filters such as AdGuard, VPNs, or `HTTP(S)_PROXY` variables are typical causes. Exclude
+`node.exe` and `func.exe` from filtering, or pause the filter while developing.
+
 ## Project info
 
 **URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID

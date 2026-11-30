@@ -13,6 +13,8 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
   const client = useQueryClient();
   const [editing, setEditing] = useState(false), [confirm, setConfirm] = useState(false), [cropping, setCropping] = useState(false);
   const [alt, setAlt] = useState(photo.alt), [selected, setSelected] = useState(photo.categories);
+  // What the editor started from, so the API can refuse to overwrite details changed elsewhere meanwhile.
+  const [original, setOriginal] = useState({ alt: photo.alt, categories: photo.categories });
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [error, setError] = useState("");
   const change = async (path: string, body: unknown, success: string) => {
     setBusy(true); setError(""); setMessage("");
@@ -36,10 +38,10 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
     </div>
     <div className="p-4 space-y-4">
       {editing ? <><PhotoDetails label={photo.alt} alt={alt} selected={selected} categories={categories} onAlt={setAlt} onCategories={setSelected} onAdd={onAdd} disabled={busy} />
-        <div className="flex gap-2"><Button disabled={busy || !detailsSchema.safeParse({ alt, categories: selected }).success} aria-label={`Save changes to ${photo.alt}`} onClick={async () => { if (await change("gallery-edit", { id: photo.id, alt: alt.trim(), categories: selected }, "Saved")) setEditing(false); }}>Save</Button><Button variant="outline" disabled={busy} aria-label={`Cancel changes to ${photo.alt}`} onClick={() => setEditing(false)}>Cancel</Button></div></>
+        <div className="flex gap-2"><Button disabled={busy || !detailsSchema.safeParse({ alt, categories: selected }).success} aria-label={`Save changes to ${photo.alt}`} onClick={async () => { if (await change("gallery-edit", { id: photo.id, alt: alt.trim(), categories: selected, previous: original }, "Saved")) setEditing(false); }}>Save</Button><Button variant="outline" disabled={busy} aria-label={`Cancel changes to ${photo.alt}`} onClick={() => setEditing(false)}>Cancel</Button></div></>
         : <><h3 className="font-body font-semibold break-words">{photo.alt}</h3><div className="flex flex-wrap gap-2">{photo.categories.map(c => <span key={c} className="text-xs text-primary border border-primary/25 px-2 py-1 rounded-sm break-words max-w-full">{c}</span>)}</div>
         <div className="flex items-center border-t border-border pt-2 gap-1">
-          {tool(`Edit ${photo.alt}`, <Pencil />, () => { setAlt(photo.alt); setSelected(photo.categories); setEditing(true); setMessage(""); setError(""); })}
+          {tool(`Edit ${photo.alt}`, <Pencil />, () => { setAlt(photo.alt); setSelected(photo.categories); setOriginal({ alt: photo.alt, categories: photo.categories }); setEditing(true); setMessage(""); setError(""); })}
           {tool(`Rotate ${photo.alt} left`, <RotateCcw />, () => { void change("gallery-rotate", { id: photo.id, degrees: -90 }, "Rotated"); })}
           {tool(`Rotate ${photo.alt} right`, <RotateCw />, () => { void change("gallery-rotate", { id: photo.id, degrees: 90 }, "Rotated"); })}
           {cropEnabled && tool(`Crop ${photo.alt}`, <Crop />, () => setCropping(true))}

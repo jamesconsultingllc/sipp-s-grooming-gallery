@@ -293,3 +293,30 @@ test("upload previews use a small thumbnail instead of the full original", async
   const previewSource = vi.mocked(URL.createObjectURL).mock.calls[0][0];
   expect(previewSource).not.toBeInstanceOf(File);
 });
+
+test("the edit sends the details it started from", async () => {
+  handler = url => url.endsWith("gallery-edit") ? json({ photo: { ...photo, alt: "New fade" }, environment: "preview" }) : undefined;
+  view(<Admin />);
+  fireEvent.click(await screen.findByLabelText("Edit Sharp fade"));
+  fireEvent.change(screen.getByLabelText("Description for Sharp fade"), { target: { value: "New fade" } });
+  fireEvent.click(screen.getByLabelText("Save changes to Sharp fade"));
+  await screen.findByText("Saved");
+  expect(JSON.parse(String(calls("gallery-edit")[0][1]?.body)).previous).toEqual({ alt: "Sharp fade", categories: ["Fades", "Kids"] });
+});
+
+test("a category filter that no longer exists falls back to All", async () => {
+  let list = [photo, second];
+  handler = (url, init) => {
+    if (url.endsWith("gallery.json")) return json({ version: 1, photos: list });
+    if (url.endsWith("gallery-rename-category")) { list = list.map(p => ({ ...p, categories: p.categories.map(c => c === "Kids" ? "Children" : c) })); return json({ changed: 1, category: JSON.parse(String(init?.body)).to, environment: "preview" }); }
+  };
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Filter published photos by category"), { target: { value: "Kids" } });
+  expect(screen.queryByLabelText("Edit Beard trim")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Category to rename"), { target: { value: "Kids" } });
+  fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "Children" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  expect(await screen.findByLabelText("Edit Beard trim")).toBeInTheDocument();
+  expect(screen.getByLabelText("Filter published photos by category")).toHaveValue("All");
+});

@@ -137,7 +137,7 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
 export const galleryEdit = adminAction("edit", async (request, r2) => {
   const body = await readJson(request);
   const id = photoId(body.id);
-  const manifest = await r2.updateList((list) => editPhoto(list, id, { alt: body.alt, categories: body.categories }));
+  const manifest = await r2.updateList((list) => editPhoto(list, id, { alt: body.alt, categories: body.categories, previous: body.previous }));
   return { photo: manifest.photos.find((entry) => entry.id === id) };
 });
 

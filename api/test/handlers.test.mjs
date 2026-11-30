@@ -112,6 +112,19 @@ test("editing changes the description and categories", async () => {
   assert.equal((await galleryEdit(json({ id: "f622fa81-1635-4a5f-8c27-7de8c208ef88", alt: "x", categories: ["Fades"] }), context(), options)).status, 404);
 });
 
+test("an edit started from outdated details is rejected instead of overwriting newer ones", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg(), { alt: "Fade", categories: ["Fades"] }), context(), options)).jsonBody;
+  const opened = { alt: photo.alt, categories: photo.categories };
+  // Someone else adds a category after the editor was opened.
+  assert.equal((await galleryBulkCategories(json({ ids: [photo.id], add: ["Kids"] }), context(), options)).status, 200);
+  const stale = await galleryEdit(json({ id: photo.id, alt: "New", categories: ["Fades"], previous: opened }), context(), options);
+  assert.equal(stale.status, 409);
+  assert.deepEqual(r2.list("production").photos[0].categories, ["Fades", "Kids"]);
+  const fresh = await galleryEdit(json({ id: photo.id, alt: "New", categories: ["Fades"], previous: { alt: "Fade", categories: ["Fades", "Kids"] } }), context(), options);
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.jsonBody));
+});
+
 test("rotating replaces the file under a new name and deletes the old one", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

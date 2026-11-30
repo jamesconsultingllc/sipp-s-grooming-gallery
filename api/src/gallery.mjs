@@ -113,8 +113,17 @@ export function addPhoto(manifest, photo) {
   return { ...manifest, photos: [{ ...photo, categories }, ...manifest.photos] };
 }
 
-export function editPhoto(manifest, id, { alt, categories }, now = new Date().toISOString()) {
-  findPhoto(manifest, id);
+/**
+ * `previous` is the description and categories the editor started from. If they've changed since (another tab,
+ * a bulk change), the edit is rejected instead of silently overwriting the newer details.
+ */
+export function editPhoto(manifest, id, { alt, categories, previous }, now = new Date().toISOString()) {
+  const current = findPhoto(manifest, id);
+  if (previous !== undefined) {
+    const same = previous && previous.alt === current.alt && Array.isArray(previous.categories)
+      && previous.categories.length === current.categories.length && previous.categories.every((c, i) => c === current.categories[i]);
+    if (!same) throw new GalleryError(409, "This photo's details were changed elsewhere. Refresh to see them, then edit again.");
+  }
   const others = manifest.photos.filter((entry) => entry.id !== id);
   const next = { alt: normalizeDescription(alt), categories: normalizeCategories(categories, knownCategories({ photos: others })) };
   return {

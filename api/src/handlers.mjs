@@ -104,15 +104,25 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
   }
   const details = readUploadDetails(request.headers);
   if (Number(request.headers.get("content-length")) > MAX_IMAGE_BYTES) throw new GalleryError(413, "The photo is larger than 10 MB.");
+  // The browser sends the same ID when it retries a photo, so a retry after a lost response can't add it twice.
+  const requestedId = request.headers.get("x-gallery-upload-id");
+  const id = requestedId ? photoId(requestedId) : randomUUID();
   const image = await processImage(Buffer.from(await request.arrayBuffer()));
 
-  const id = randomUUID();
+  const listed = (await r2.readList()).manifest.photos.find((entry) => entry.id === id);
+  if (listed) return { photo: listed };
+
   const file = `photos/${id}.${image.extension}`;
   const photo = {
     id, file, alt: details.alt, categories: details.categories,
     width: image.width, height: image.height, uploadedAt: new Date().toISOString(),
   };
-  await r2.putPhoto(file, image.content, image.type);
+  try {
+    await r2.putPhoto(file, image.content, image.type);
+  } catch (error) {
+    // 412: an earlier attempt of this same upload stored the file but didn't list it; reuse that file.
+    if (error.status !== 412) throw error;
+  }
   try {
     const manifest = await r2.updateList((list) => addPhoto(list, photo));
     return { photo: manifest.photos.find((entry) => entry.id === id) };

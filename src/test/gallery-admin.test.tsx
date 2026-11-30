@@ -163,6 +163,9 @@ test("retries only failed photos and preserves server error messages", async () 
   expect(calls("gallery-upload")).toHaveLength(3);
   const headers = calls("gallery-upload")[2][1]?.headers as Record<string, string>;
   expect(decodeURIComponent(headers["x-gallery-alt"])).toBe("Second");
+  const ids = calls("gallery-upload").map(([, init]) => (init?.headers as Record<string, string>)["x-gallery-upload-id"]);
+  expect(ids[2]).toBe(ids.find((_, i) => decodeURIComponent((calls("gallery-upload")[i][1]?.headers as Record<string, string>)["x-gallery-alt"]) === "Second"));
+  expect(new Set(ids).size).toBe(2);
 });
 
 test.each([401, 403, 302])("expires the session for access response %s", async status => {

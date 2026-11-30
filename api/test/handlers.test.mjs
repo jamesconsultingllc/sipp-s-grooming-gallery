@@ -143,6 +143,31 @@ test("an upload keeps its photo when the list save may have succeeded, and clean
   assert.deepEqual([...r2.objects.keys()].filter((key) => key.includes("/photos/")), [`production/${saved.file}`], "no orphan");
 });
 
+test("retrying an upload with the same upload ID never lists the photo twice", async () => {
+  const { r2, options } = setup();
+  const uploadId = "5e1f0c4a-1b2c-4d3e-8f90-0123456789ab";
+  const isListPut = (request) => request.method === "PUT" && request.url.endsWith("/gallery.json");
+  const lost = async (request) => { const response = await r2.fetcher(request); if (isListPut(request)) throw new TypeError("network"); return response; };
+  const attempt = (fetcher) => galleryUpload(upload(Buffer.from(jpegBytes), { headers: { "x-gallery-upload-id": uploadId } }), context(), { ...options, fetcher });
+  const jpegBytes = await jpeg();
+  assert.equal((await attempt(lost)).status, 502);
+  const retry = await attempt(r2.fetcher);
+  assert.equal(retry.status, 200, JSON.stringify(retry.jsonBody));
+  assert.equal(retry.jsonBody.photo.id, uploadId);
+  assert.equal(r2.list("production").photos.length, 1);
+  assert.equal([...r2.objects.keys()].filter((key) => key.includes("/photos/")).length, 1);
+
+  // The list save definitely failed, but the file stayed (e.g. its cleanup failed): the retry reuses it.
+  const other = "6e1f0c4a-1b2c-4d3e-8f90-0123456789ab";
+  const listRejected = (request) => (isListPut(request) ? new Response("AccessDenied", { status: 403 }) : request.method === "DELETE" ? new Response(null, { status: 500 }) : r2.fetcher(request));
+  const send = (fetcher) => galleryUpload(upload(Buffer.from(jpegBytes), { headers: { "x-gallery-upload-id": other } }), context(), { ...options, fetcher });
+  assert.equal((await send(listRejected)).status, 502);
+  assert.equal((await send(r2.fetcher)).status, 200);
+  assert.equal(r2.list("production").photos.length, 2);
+
+  assert.equal((await galleryUpload(upload(Buffer.from(jpegBytes), { headers: { "x-gallery-upload-id": "../x" } }), context(), options)).status, 400);
+});
+
 test("two rotations at once can't silently lose one", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

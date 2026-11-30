@@ -26,7 +26,7 @@ export default function UploadBatch({ categories, onAdd, onError }: { categories
     try { await runUploadQueue(retry ? failed : waiting, async photo => {
       if (expired) return;
       update(photo.id, { status: "uploading", error: undefined });
-      try { await uploadPhoto(photo.file, photo.alt, photo.categories); uploaded.add(photo.id); update(photo.id, { status: "published" }); await client.invalidateQueries({ queryKey: galleryKey }); }
+      try { await uploadPhoto(photo.file, photo.alt, photo.categories, photo.id); uploaded.add(photo.id); update(photo.id, { status: "published" }); await client.invalidateQueries({ queryKey: galleryKey }); }
       catch (e) { update(photo.id, { status: "failed", error: e instanceof Error ? e.message : "The photo could not be uploaded." }); if (e instanceof SessionExpiredError) expired = true; onError(e); }
     }); } finally {
       setBusy(false);

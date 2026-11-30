@@ -84,6 +84,15 @@ test("bad or oversized images are rejected before anything is stored", async () 
   assert.deepEqual(r2.log, []);
 });
 
+test("a photo with a valid header but damaged image data is rejected as invalid, not a storage error", async () => {
+  const { r2, options } = setup();
+  const whole = await sharp({ create: { width: 400, height: 300, channels: 3, background: "red" } }).png().toBuffer();
+  const response = await galleryUpload(upload(whole.subarray(0, Math.floor(whole.length / 2)), { headers: { "content-type": "image/png" } }), context(), options);
+  assert.equal(response.status, 400, JSON.stringify(response.jsonBody));
+  assert.match(response.jsonBody.error, /damaged/);
+  assert.deepEqual(r2.log, []);
+});
+
 test("three uploads at once are all listed", async () => {
   const { r2, options } = setup();
   const responses = await Promise.all([1, 2, 3].map(async () => galleryUpload(upload(await jpeg()), context(), options)));

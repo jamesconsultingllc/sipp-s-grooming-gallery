@@ -3,18 +3,29 @@ import { CheckCircle2, ImagePlus, X, Upload, RefreshCw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { detailsSchema, galleryKey, SessionExpiredError } from "@/lib/gallery-photos";
-import { runUploadQueue, uploadPhoto, validateFile } from "@/lib/gallery-uploads";
+import { makeThumbnail, runUploadQueue, uploadPhoto, validateFile } from "@/lib/gallery-uploads";
 import PhotoDetails from "./PhotoDetails";
 type BatchPhoto = { id: string; file: File; preview: string; alt: string; categories: string[]; status: "waiting" | "uploading" | "published" | "failed"; error?: string };
 export default function UploadBatch({ categories, onAdd, onError }: { categories: string[]; onAdd: (name: string) => void; onError: (error: unknown) => void }) {
   const [photos, setPhotos] = useState<BatchPhoto[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(""), [done, setDone] = useState("");
   const input = useRef<HTMLInputElement>(null), previews = useRef(new Set<string>());
   const client = useQueryClient();
-  useEffect(() => () => { previews.current.forEach(url => URL.revokeObjectURL(url)); }, []);
+  const unmounted = useRef(false);
+  useEffect(() => () => { unmounted.current = true; previews.current.forEach(url => URL.revokeObjectURL(url)); }, []);
   const addFiles = (files: File[]) => {
     const accepted: BatchPhoto[] = []; const errors: string[] = [];
-    files.forEach(file => { try { validateFile(file); const preview = URL.createObjectURL(file); previews.current.add(preview); accepted.push({ id: crypto.randomUUID(), file, preview, alt: "", categories: [], status: "waiting" }); } catch (e) { errors.push(`${file.name}: ${e instanceof Error ? e.message : "Invalid photo."}`); } });
+    files.forEach(file => { try { validateFile(file); accepted.push({ id: crypto.randomUUID(), file, preview: "", alt: "", categories: [], status: "waiting" }); } catch (e) { errors.push(`${file.name}: ${e instanceof Error ? e.message : "Invalid photo."}`); } });
     setPhotos(previous => [...previous, ...accepted]); setError(errors.join(" ")); setDone("");
+    void (async () => {
+      // One at a time, so only one original is decoded at once; fall back to the original if a browser can't resize.
+      for (const photo of accepted) {
+        const preview = URL.createObjectURL(await makeThumbnail(photo.file).catch(() => photo.file));
+        if (unmounted.current) { URL.revokeObjectURL(preview); return; }
+        // Tracked so it's released on unmount even if the photo was removed from the batch meanwhile.
+        previews.current.add(preview);
+        setPhotos(previous => previous.map(p => p.id === photo.id ? { ...p, preview } : p));
+      }
+    })();
   };
   const update = (id: string, changes: Partial<BatchPhoto>) => setPhotos(previous => previous.map(p => p.id === id ? { ...p, ...changes } : p));
   const waiting = photos.filter(p => p.status === "waiting"), failed = photos.filter(p => p.status === "failed");
@@ -46,7 +57,7 @@ export default function UploadBatch({ categories, onAdd, onError }: { categories
     {error && <p role="alert" className="text-sm text-destructive mt-3">{error}</p>}
     <div role="status" aria-live="polite">{done && <p className="mt-4 flex items-center gap-2 border-l-2 border-primary bg-primary/10 px-4 py-3 text-sm text-foreground"><CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />{done}</p>}</div>
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 mt-5">{photos.map(photo => <article key={photo.id} className="bg-card border border-border rounded-md overflow-hidden min-w-0">
-      <div className="relative"><img src={photo.preview} alt={photo.alt || photo.file.name} className="w-full aspect-[4/3] object-cover" /><Button size="icon" variant="secondary" className="absolute top-2 right-2" aria-label={`Remove ${photo.file.name} from batch`} disabled={busy} onClick={() => { URL.revokeObjectURL(photo.preview); previews.current.delete(photo.preview); setPhotos(previous => previous.filter(p => p.id !== photo.id)); }}><X /></Button></div>
+      <div className="relative">{photo.preview ? <img src={photo.preview} alt={photo.alt || photo.file.name} className="w-full aspect-[4/3] object-cover" /> : <div role="img" aria-label={`Preparing preview of ${photo.file.name}`} className="w-full aspect-[4/3] bg-muted animate-pulse motion-reduce:animate-none" />}<Button size="icon" variant="secondary" className="absolute top-2 right-2" aria-label={`Remove ${photo.file.name} from batch`} disabled={busy} onClick={() => { URL.revokeObjectURL(photo.preview); previews.current.delete(photo.preview); setPhotos(previous => previous.filter(p => p.id !== photo.id)); }}><X /></Button></div>
       <div className="p-4 space-y-4"><p className="text-xs text-muted-foreground break-all">{photo.file.name}</p><PhotoDetails label={photo.file.name} alt={photo.alt} selected={photo.categories} categories={categories} onAlt={alt => update(photo.id, { alt })} onCategories={values => update(photo.id, { categories: values })} onAdd={onAdd} disabled={busy || photo.status === "published"} />
         {photo.status === "waiting" && missing(photo).length > 0 ? <ul className="text-sm text-muted-foreground list-disc pl-5" aria-label={`Still needed for ${photo.file.name}`}>{missing(photo).map(message => <li key={message}>{message}</li>)}</ul>
           : <p role="status" className="text-sm text-primary">{photo.status === "waiting" ? "Ready to upload" : photo.status === "uploading" ? "Uploading…" : photo.status === "published" ? "Published" : "Failed"}</p>}

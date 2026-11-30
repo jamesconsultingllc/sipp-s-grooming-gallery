@@ -29,6 +29,19 @@ export async function prepareImage(file: File): Promise<Blob> {
     return blob;
   } finally { bitmap.close(); }
 }
+const THUMBNAIL_WIDTH = 480;
+/** A small JPEG preview, so a batch of large originals isn't held decoded at full size while it's being edited. */
+export async function makeThumbnail(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image", resizeWidth: THUMBNAIL_WIDTH, resizeQuality: "medium" });
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width; canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("No canvas");
+    context.drawImage(bitmap, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("No preview")), "image/jpeg", 0.7));
+  } finally { bitmap.close(); }
+}
 export async function galleryRequest(path: string, body: unknown, headers?: HeadersInit) {
   const response = await fetch(`/api/${path}`, {
     method: "POST", redirect: "manual", credentials: "same-origin",

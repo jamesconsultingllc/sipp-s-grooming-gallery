@@ -8,7 +8,8 @@ export default function RenameCategory({ used, categories, onError }: { used: st
   const [from, setFrom] = useState(""), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
   const client = useQueryClient();
   const rename = async () => {
-    const name = canonicalCategory(to, categories);
+    // Match against the other categories only, so a case fix such as "kids" → "Kids" isn't mapped back to itself.
+    const name = canonicalCategory(to, categories.filter(c => c.toLowerCase() !== from.toLowerCase()));
     if (!categoryPattern.test(name)) { setError("Use a valid category name with 1–30 characters."); return; }
     if (isReservedCategory(name)) { setError(reservedMessage); return; }
     setBusy(true); setError(""); setMessage("");

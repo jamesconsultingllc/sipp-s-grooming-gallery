@@ -74,11 +74,18 @@ export async function processImage(buffer, { rotate = 0 } = {}) {
   if (!format || (info.pages ?? 1) > 1) {
     throw new GalleryError(400, "Only non-animated JPEG, PNG, and WebP images are supported.");
   }
-  const { data, info: output } = await sharp(buffer, { limitInputPixels: 40_000_000 })
-    .rotate() // apply EXIF orientation
-    .rotate(rotate)
-    .toFormat(info.format)
-    .toBuffer({ resolveWithObject: true });
+  let data;
+  let output;
+  try {
+    ({ data, info: output } = await sharp(buffer, { limitInputPixels: 40_000_000, failOn: "warning" })
+      .rotate() // apply EXIF orientation
+      .rotate(rotate)
+      .toFormat(info.format)
+      .toBuffer({ resolveWithObject: true }));
+  } catch {
+    // Headers can read fine while the pixel data is damaged or too large to decode.
+    throw new GalleryError(400, "That photo is damaged or larger than 40 megapixels. Choose another image.");
+  }
   if (data.length > MAX_IMAGE_BYTES) throw new GalleryError(413, "The processed photo exceeds 10 MB.");
   return { content: data, width: output.width, height: output.height, ...format };
 }

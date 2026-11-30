@@ -271,3 +271,25 @@ test("a failed refresh after the import doesn't show built-in photos twice", asy
   expect(await screen.findAllByLabelText("View Precision skin fade")).toHaveLength(1);
   expect(screen.getByLabelText("View High taper fade")).toBeInTheDocument();
 });
+
+test("renaming can fix just the capitalization of a category", async () => {
+  handler = (url, init) => url.endsWith("gallery-rename-category") ? json({ changed: 1, category: JSON.parse(String(init?.body)).to, environment: "preview" }) : undefined;
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Category to rename"), { target: { value: "Kids" } });
+  fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "KIDS" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  expect(await screen.findByText("Renamed Kids to KIDS on 1 photos.")).toBeInTheDocument();
+  expect(JSON.parse(String(calls("gallery-rename-category")[0][1]?.body))).toEqual({ from: "Kids", to: "KIDS" });
+});
+
+test("upload previews use a small thumbnail instead of the full original", async () => {
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" })] } });
+  expect(screen.getByLabelText("Preparing preview of one.jpg")).toBeInTheDocument();
+  expect(await screen.findByRole("img", { name: "one.jpg" })).toHaveAttribute("src", "blob:preview");
+  expect(createImageBitmap).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({ resizeWidth: 480 }));
+  const previewSource = vi.mocked(URL.createObjectURL).mock.calls[0][0];
+  expect(previewSource).not.toBeInstanceOf(File);
+});

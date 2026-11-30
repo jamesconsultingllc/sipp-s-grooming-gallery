@@ -34,18 +34,22 @@ export class SessionExpiredError extends Error { constructor() { super(expiredMe
 export function checkSession(response: Response) {
   if (response.status === 401 || response.status === 403 || response.redirected || response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) throw new SessionExpiredError();
 }
-export async function readGallery(): Promise<GalleryPhoto[]> {
+export type GalleryData = { photos: GalleryPhoto[]; importedBuiltIns: boolean };
+export async function readGallery(): Promise<GalleryData> {
   const response = await fetch(`${imagesUrl}/${environment}/gallery.json`, { cache: "no-store", redirect: "manual" });
   checkSession(response);
-  if (response.status === 404) return [];
+  if (response.status === 404) return { photos: [], importedBuiltIns: false };
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     throw new Error(typeof data?.error === "string" ? data.error : "The gallery could not be loaded. Please try again.");
   }
-  const list = z.object({ version: z.literal(1), photos: z.array(z.unknown()) }).parse(await response.json());
-  return list.photos.flatMap(entry => { const result = photoSchema.safeParse(entry); return result.success ? [result.data] : []; });
+  const list = z.object({ version: z.literal(1), photos: z.array(z.unknown()), importedBuiltIns: z.boolean().optional() }).parse(await response.json());
+  const photos = list.photos.flatMap(entry => { const result = photoSchema.safeParse(entry); return result.success ? [result.data] : []; });
+  return { photos, importedBuiltIns: list.importedBuiltIns === true };
 }
-export function useGalleryPhotos() { return useQuery({ queryKey: galleryKey, queryFn: readGallery, retry: false, refetchOnWindowFocus: true }); }
+const galleryQuery = { queryKey: galleryKey, queryFn: readGallery, retry: false, refetchOnWindowFocus: true } as const;
+export function useGalleryData() { return useQuery(galleryQuery); }
+export function useGalleryPhotos() { return useQuery({ ...galleryQuery, select: (data: GalleryData) => data.photos }); }
 export function getCategories(photos: Pick<GalleryPhoto, "categories">[]) {
   const names = [...builtInCategories];
   for (const photo of photos) for (const name of photo.categories) {

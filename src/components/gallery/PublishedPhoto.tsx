@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { cropEnabled, detailsSchema, galleryKey, photoSchema, photoUrl, type GalleryPhoto } from "@/lib/gallery-photos";
+import { cropEnabled, detailsSchema, galleryKey, photoSchema, photoUrl, type GalleryData, type GalleryPhoto } from "@/lib/gallery-photos";
 import { galleryRequest } from "@/lib/gallery-uploads";
 import PhotoDetails from "./PhotoDetails";
 import CropEditor from "./CropEditor";
@@ -19,7 +19,7 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
       const result = await galleryRequest(path, body);
       if (result.photo) {
         const updated = photoSchema.parse(result.photo);
-        client.setQueryData<GalleryPhoto[]>(galleryKey, previous => previous?.map(item => item.id === updated.id ? updated : item));
+        client.setQueryData<GalleryData>(galleryKey, previous => previous && { ...previous, photos: previous.photos.map(item => item.id === updated.id ? updated : item) });
       }
       await client.invalidateQueries({ queryKey: galleryKey }); setMessage(success); if (path === "gallery-delete") onRemoved(); return true;
     } catch (e) { setError(e instanceof Error ? e.message : "This photo could not be updated."); onError(e); return false; }

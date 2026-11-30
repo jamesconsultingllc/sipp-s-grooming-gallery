@@ -2,11 +2,11 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { builtInPhotos } from "@/lib/gallery-builtins";
-import { getCategories, matchesCategory, photoUrl, useGalleryPhotos, type PublicPhoto } from "@/lib/gallery-photos";
+import { getCategories, matchesCategory, photoUrl, useGalleryData, type PublicPhoto } from "@/lib/gallery-photos";
 export default function PublicGallery({ compact = false }: { compact?: boolean }) {
-  const { data } = useGalleryPhotos();
+  const { data, isError } = useGalleryData();
   const [filter, setFilter] = useState("All"), [selected, setSelected] = useState<PublicPhoto | null>(null);
-  const photos = [...(data ?? []), ...builtInPhotos];
+  const photos = [...(data?.photos ?? []), ...(isError || (data && !data.importedBuiltIns) ? builtInPhotos : [])];
   const categories = getCategories(photos);
   const filtered = photos.filter(photo => matchesCategory(photo, filter));
   const visible = compact ? filtered.slice(0, 6) : filtered;

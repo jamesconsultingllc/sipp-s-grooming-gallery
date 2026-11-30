@@ -7,7 +7,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "import-builtins": "node scripts/import-builtins.mjs"
   },
   "dependencies": {
     "@azure/functions": "^4.7.0",

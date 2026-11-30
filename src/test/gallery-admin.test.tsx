@@ -113,6 +113,18 @@ test("gallery shows built-in photos when the list fails", async () => {
   expect(await screen.findByLabelText("View Precision skin fade")).toBeInTheDocument();
 });
 
+test("gallery shows built-in photos until they are imported", async () => {
+  view(<PublicGallery />);
+  expect(await screen.findByLabelText("View Precision skin fade")).toBeInTheDocument();
+});
+
+test("gallery hides built-in copies once they are imported into the list", async () => {
+  handler = url => url.endsWith("gallery.json") ? json({ version: 1, importedBuiltIns: true, photos: [photo] }) : undefined;
+  view(<PublicGallery />);
+  expect(await screen.findByLabelText("View Sharp fade")).toBeInTheDocument();
+  expect(screen.queryByLabelText("View Precision skin fade")).not.toBeInTheDocument();
+});
+
 test("orders built-in categories before others alphabetically", () => {
   expect(getCategories([{ categories: ["zebra", "Apple", "fades"] }])).toEqual(["Fades", "Beards", "Shop", "Sipp", "Design", "Apple", "zebra"]);
 });

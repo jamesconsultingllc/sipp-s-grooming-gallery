@@ -15,7 +15,17 @@ site immediately, with no redeploy.
 - **Rename or merge a category**: rename a category on every photo at once; choosing an
   existing category's name merges the two.
 
-Photos built into the site (`src/assets`) always show and aren't managed from `/admin`.
+Photos built into the site (`src/assets`) show until they're imported into R2. After that they
+appear in `/admin` like any upload and can be edited, rotated or removed. Import them once per
+environment (with the `R2_*` settings in `api/local.settings.json`):
+
+```sh
+npm --prefix api run import-builtins -- preview      # check the preview site's /admin first
+npm --prefix api run import-builtins -- production
+```
+
+The script resizes each photo to at most 2400 px, strips metadata, and is safe to re-run. It marks
+`gallery.json` with `"importedBuiltIns": true`, which tells the site to stop showing its built-in copies.
 
 The admin and gallery UI were designed in Lovable (see `AGENTS.md`). Two features are built
 but hidden until their backend pieces exist:

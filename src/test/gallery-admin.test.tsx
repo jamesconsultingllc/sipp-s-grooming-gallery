@@ -40,6 +40,9 @@ test("uploads a batch with a new category", async () => {
   const input = await screen.findByLabelText("Choose photos to upload");
   await screen.findByLabelText("Edit Sharp fade");
   fireEvent.change(input, { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" }), new File(["b"], "two.jpg", { type: "image/jpeg" })] } });
+  expect(screen.getByRole("button", { name: "Upload 2 photos" })).toBeDisabled();
+  expect(screen.getByLabelText("Still needed for one.jpg")).toHaveTextContent("Add a description.Choose at least one category.");
+  expect(screen.getByText(/2 photos still need details/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Description for one.jpg"), { target: { value: "First" } });
   fireEvent.change(screen.getByLabelText("New category for one.jpg"), { target: { value: "  kids  " } });
   fireEvent.click(screen.getByLabelText("Add category for one.jpg"));
@@ -47,7 +50,9 @@ test("uploads a batch with a new category", async () => {
   fireEvent.change(screen.getByLabelText("Description for two.jpg"), { target: { value: "Second" } });
   fireEvent.click(screen.getByLabelText("Kids for two.jpg"));
   fireEvent.click(screen.getByRole("button", { name: "Upload 2 photos" }));
-  expect(await screen.findByText("2 of 2 photos published.")).toBeInTheDocument();
+  expect(await screen.findByText("Uploaded 2 photos. They're now in Published photos below.")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Description for one.jpg")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Upload/ })).not.toBeInTheDocument();
   const headers = calls("gallery-upload")[0][1]?.headers as Record<string, string>;
   expect(JSON.parse(decodeURIComponent(headers["x-gallery-categories"]))).toEqual(["Kids", "Fades"]);
 });
@@ -148,9 +153,13 @@ test("retries only failed photos and preserves server error messages", async () 
   }
   fireEvent.click(screen.getByRole("button", { name: "Upload 2 photos" }));
   await screen.findByText("Please try this photo again.");
+  expect(screen.getByText("Uploaded 1 photo. It's now in Published photos below.")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Description for one.jpg")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Description for two.jpg")).toHaveValue("Second");
   await waitFor(() => expect(screen.getByRole("button", { name: "Retry failed uploads" })).not.toBeDisabled());
   fireEvent.click(screen.getByRole("button", { name: "Retry failed uploads" }));
-  await screen.findByText("2 of 2 photos published.");
+  await waitFor(() => expect(screen.queryByLabelText("Description for two.jpg")).not.toBeInTheDocument());
+  expect(screen.getByText("Uploaded 1 photo. It's now in Published photos below.")).toBeInTheDocument();
   expect(calls("gallery-upload")).toHaveLength(3);
   const headers = calls("gallery-upload")[2][1]?.headers as Record<string, string>;
   expect(decodeURIComponent(headers["x-gallery-alt"])).toBe("Second");

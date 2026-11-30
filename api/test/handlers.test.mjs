@@ -128,6 +128,21 @@ test("removing takes the photo off the list and deletes its file", async () => {
   assert.equal((await galleryDelete(json({ id: photo.id }), context(), options)).status, 404);
 });
 
+test("an upload keeps its photo when the list save may have succeeded, and cleans up when it definitely failed", async () => {
+  const { r2, options } = setup();
+  const isListPut = (request) => request.method === "PUT" && request.url.endsWith("/gallery.json");
+  // The save commits but the response is lost.
+  const lost = async (request) => { const response = await r2.fetcher(request); if (isListPut(request)) throw new TypeError("network"); return response; };
+  assert.equal((await galleryUpload(upload(await jpeg()), context(), { ...options, fetcher: lost })).status, 502);
+  const [saved] = r2.list("production").photos;
+  assert.ok(r2.objects.has(`production/${saved.file}`), "the listed photo still exists");
+
+  // R2 rejects the save outright.
+  const rejected = (request) => (isListPut(request) ? new Response("AccessDenied", { status: 403 }) : r2.fetcher(request));
+  assert.equal((await galleryUpload(upload(await jpeg()), context(), { ...options, fetcher: rejected })).status, 502);
+  assert.deepEqual([...r2.objects.keys()].filter((key) => key.includes("/photos/")), [`production/${saved.file}`], "no orphan");
+});
+
 test("two rotations at once can't silently lose one", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

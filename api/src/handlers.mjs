@@ -32,6 +32,13 @@ export function isAdmin(header) {
   }
 }
 
+/**
+ * True when a failed list save definitely didn't commit: a validation/conflict error, or R2 rejecting the
+ * request (4xx, including every retry hitting 412). After a network error or 5xx the save may have
+ * succeeded with the response lost, so a newly written photo must be kept (an unlisted file is harmless).
+ */
+const definitelyNotSaved = (error) => error instanceof GalleryError || (error?.status >= 400 && error?.status < 500);
+
 const reply = (status, jsonBody) => ({ status, headers: { "Cache-Control": "no-store" }, jsonBody });
 const failure = (status, error) => reply(status, { error });
 
@@ -110,7 +117,7 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
     const manifest = await r2.updateList((list) => addPhoto(list, photo));
     return { photo: manifest.photos.find((entry) => entry.id === id) };
   } catch (error) {
-    await r2.deletePhoto(file).catch(() => {}); // don't leave an unlisted file behind
+    if (definitelyNotSaved(error)) await r2.deletePhoto(file).catch(() => {}); // don't leave an unlisted file behind
     throw error;
   }
 });
@@ -131,8 +138,9 @@ export const galleryRotate = adminAction("rotate", async (request, r2) => {
   if (!current) throw new GalleryError(404, "That photo isn't in the gallery anymore.");
 
   const image = await processImage(await r2.getPhoto(current.file), { rotate: body.degrees });
-  // A new file name, because photos are cached for a year under their old name.
-  const file = `photos/${id}-${Date.now().toString(36)}.${image.extension}`;
+  // A new, unique file name: photos are cached for a year under their old name, and two rotations at once
+  // must not collide before the list-level conflict check.
+  const file = `photos/${id}-${randomUUID()}.${image.extension}`;
   await r2.putPhoto(file, image.content, image.type);
   let previous;
   let updated;
@@ -144,7 +152,7 @@ export const galleryRotate = adminAction("rotate", async (request, r2) => {
       return replacePhotoFile(list, id, { file, width: image.width, height: image.height });
     });
   } catch (error) {
-    await r2.deletePhoto(file).catch(() => {});
+    if (definitelyNotSaved(error)) await r2.deletePhoto(file).catch(() => {});
     throw error;
   }
   if (previous && previous !== file) await r2.deletePhoto(previous).catch(() => {});

@@ -14,18 +14,21 @@ export function fakeR2({ bucket = "sipp-gallery", failWith = null, weakEtags = f
     if (url.hostname !== "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com" || bucketName !== bucket) {
       return new Response("NoSuchBucket", { status: 404 });
     }
-    const existing = objects.get(key);
+    // Each branch reads the current object and acts on it without an intervening await, so conditional
+    // writes are atomic like R2's.
     if (request.method === "GET") {
+      const existing = objects.get(key);
       if (!existing) return new Response("NoSuchKey", { status: 404 });
       return new Response(existing.body, { headers: { etag: weakEtags ? `W/${existing.etag}` : existing.etag, "content-type": existing.type } });
     }
     if (request.method === "PUT") {
+      const body = Buffer.from(await request.arrayBuffer());
+      const existing = objects.get(key);
       const ifMatch = request.headers.get("if-match");
       const ifNoneMatch = request.headers.get("if-none-match");
       if ((ifMatch && ifMatch !== existing?.etag) || (ifNoneMatch === "*" && existing)) {
         return new Response("PreconditionFailed", { status: 412 });
       }
-      const body = Buffer.from(await request.arrayBuffer());
       const etag = `"${createHash("md5").update(body).digest("hex")}"`;
       objects.set(key, { body, etag, type: request.headers.get("content-type"), cache: request.headers.get("cache-control") });
       return new Response(null, { status: 200, headers: { etag } });

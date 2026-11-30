@@ -62,3 +62,11 @@ test("a corrupt list or storage errors fail clearly", async () => {
   const down = fakeR2({ failWith: 500 });
   await assert.rejects(createR2(r2Config(r2Env), "production", down.fetcher).readList(), /R2 reading the gallery list failed \(500\)/);
 });
+
+test("the fake R2's conditional writes are atomic, like R2's", async () => {
+  const r2 = fakeR2();
+  const url = `https://${r2Env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/sipp-gallery/preview/photos/x.jpg`;
+  const put = (n) => r2.fetcher(new Request(url, { method: "PUT", headers: { "If-None-Match": "*" }, body: Buffer.alloc(1000 * n) }));
+  const statuses = (await Promise.all([1, 2, 3].map(put))).map((response) => response.status);
+  assert.deepEqual(statuses.sort(), [200, 412, 412]);
+});

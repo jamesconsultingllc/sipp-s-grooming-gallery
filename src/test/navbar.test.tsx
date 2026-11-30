@@ -12,7 +12,8 @@ const principal = (roles: string[] | null) => async () => new Response(JSON.stri
 
 test("shows Admin and Sign out to signed-in gallery administrators", async () => {
   view(principal(["authenticated", "gallery_admin"]));
-  expect(await screen.findByRole("link", { name: "Admin" })).toHaveAttribute("href", "/admin");
+  const admin = await screen.findByRole("link", { name: "Admin" });
+  expect(admin).toHaveAttribute("href", "/admin");
   expect(screen.getByRole("link", { name: "Sign out" })).toHaveAttribute("href", "/.auth/logout?post_logout_redirect_uri=/");
 });
 

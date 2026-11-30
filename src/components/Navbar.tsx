@@ -73,9 +73,10 @@ const Navbar = () => {
           {isAdmin && (
             <>
               <li className="border-l border-border pl-8">
-                <Link to="/admin" className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-primary hover:opacity-80 transition-opacity">
+                {/* A full page load, so Azure's server-side gallery_admin check on /admin always runs. */}
+                <a href="/admin" className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-primary hover:opacity-80 transition-opacity">
                   <ShieldCheck size={16} aria-hidden="true" />Admin
-                </Link>
+                </a>
               </li>
               <li>
                 <a href={logoutUrl} className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-muted-foreground hover:text-primary transition-colors duration-300">
@@ -128,9 +129,9 @@ const Navbar = () => {
               {isAdmin && (
                 <>
                   <li>
-                    <Link to="/admin" onClick={() => setOpen(false)} className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-primary">
+                    <a href="/admin" onClick={() => setOpen(false)} className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-primary">
                       <ShieldCheck size={16} aria-hidden="true" />Admin
-                    </Link>
+                    </a>
                   </li>
                   <li>
                     <a href={logoutUrl} className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-muted-foreground hover:text-primary transition-colors">

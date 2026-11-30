@@ -204,6 +204,20 @@ test("a retry after a lost response applies details edited since the first attem
   assert.deepEqual([photos[0].alt, photos[0].categories], ["Low skin fade", ["Fades", "Kids"]]);
 });
 
+test("a late upload retry can't relist a photo removed meanwhile", async () => {
+  const { r2, options } = setup();
+  const uploadId = "9e1f0c4a-1b2c-4d3e-8f90-0123456789ab";
+  const bytes = await jpeg();
+  const send = () => galleryUpload(upload(Buffer.from(bytes), { headers: { "x-gallery-upload-id": uploadId } }), context(), options);
+  assert.equal((await send()).status, 200);
+  assert.equal((await galleryDelete(json({ id: uploadId }), context(), options)).status, 200);
+  const late = await send();
+  assert.equal(late.status, 410, JSON.stringify(late.jsonBody));
+  assert.deepEqual(r2.list("production").photos, []);
+  assert.deepEqual([...r2.objects.keys()].filter((key) => key.includes("/photos/")), [], "no orphaned file");
+  assert.deepEqual(r2.list("production").removedIds, [uploadId]);
+});
+
 test("a failed attempt never deletes the file another attempt with the same upload ID published", async () => {
   const { r2, options } = setup();
   const uploadId = "7e1f0c4a-1b2c-4d3e-8f90-0123456789ab";

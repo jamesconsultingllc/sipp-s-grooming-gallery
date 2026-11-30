@@ -134,7 +134,8 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
   } catch (error) {
     // Attempts that share an upload ID share this file, so another attempt may have listed it: only clean up
     // files that belong to this request alone. A leftover unlisted file only costs a little storage.
-    if (!requestedId && definitelyNotSaved(error)) await r2.deletePhoto(file).catch(() => {});
+    // 410: the photo was removed meanwhile and its ID can never be listed again, so the file is safe to delete.
+    if ((!requestedId && definitelyNotSaved(error)) || error.status === 410) await r2.deletePhoto(file).catch(() => {});
     throw error;
   }
 });

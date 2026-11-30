@@ -91,7 +91,8 @@ export async function processImage(buffer, { rotate = 0 } = {}) {
 }
 
 // ---- Gallery list (gallery.json) ----
-// { "version": 1, "photos": [{ id, file, alt, categories, width, height, uploadedAt, updatedAt? }] }, newest first.
+// { "version": 1, "photos": [{ id, file, alt, categories, width, height, uploadedAt, updatedAt? }], newest first,
+//   "removedIds"?: [recently removed photo IDs], "importedBuiltIns"?: true }
 
 export function emptyManifest() {
   return { version: 1, photos: [] };
@@ -107,8 +108,16 @@ function knownCategories(manifest) {
   return manifest.photos.flatMap((photo) => photo.categories);
 }
 
+/** Recently removed photo IDs kept in the list, so a late upload retry can't relist a photo whose file is gone. */
+const MAX_REMOVED_IDS = 500;
+function withRemoved(manifest, ids) {
+  const removedIds = [...(manifest.removedIds ?? []).filter((id) => !ids.includes(id)), ...ids].slice(-MAX_REMOVED_IDS);
+  return { ...manifest, removedIds };
+}
+
 export function addPhoto(manifest, photo) {
   if (manifest.photos.some((entry) => entry.id === photo.id)) return manifest;
+  if (manifest.removedIds?.includes(photo.id)) throw new GalleryError(410, "This photo was removed from the gallery while it was uploading. Add it again to republish it.");
   const categories = normalizeCategories(photo.categories, knownCategories(manifest));
   return { ...manifest, photos: [{ ...photo, categories }, ...manifest.photos] };
 }
@@ -142,7 +151,7 @@ export function replacePhotoFile(manifest, id, { file, width, height }, now = ne
 
 export function removePhoto(manifest, id) {
   const photo = findPhoto(manifest, id);
-  return { manifest: { ...manifest, photos: manifest.photos.filter((entry) => entry.id !== id) }, photo };
+  return { manifest: withRemoved({ ...manifest, photos: manifest.photos.filter((entry) => entry.id !== id) }, [id]), photo };
 }
 
 /** Renames a category on every photo; renaming to an existing category merges them. */
@@ -187,7 +196,7 @@ export function removePhotos(manifest, ids) {
   const wanted = new Set(ids);
   const removed = manifest.photos.filter((photo) => wanted.has(photo.id));
   if (!removed.length) throw new GalleryError(404, "Those photos aren't in the gallery anymore.");
-  return { manifest: { ...manifest, photos: manifest.photos.filter((photo) => !wanted.has(photo.id)) }, removed };
+  return { manifest: withRemoved({ ...manifest, photos: manifest.photos.filter((photo) => !wanted.has(photo.id)) }, removed.map((p) => p.id)), removed };
 }
 
 /**

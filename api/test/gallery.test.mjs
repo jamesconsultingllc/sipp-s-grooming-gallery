@@ -68,3 +68,13 @@ test("renaming a category updates every photo and merges into an existing catego
   assert.throws(() => renameCategory(list, "Nope", "X"), /No uploaded photos/);
   assert.throws(() => renameCategory(list, "Kids", "../bad"), /letters, numbers/);
 });
+
+test("the removed-ID list stays bounded", async () => {
+  const { removePhotos } = await import("../src/gallery.mjs");
+  let manifest = { version: 1, photos: [], removedIds: Array.from({ length: 500 }, (_, i) => `old-${i}`) };
+  manifest = { ...manifest, photos: [{ id: "new", categories: ["Fades"] }] };
+  const { manifest: next } = removePhotos(manifest, ["new"]);
+  assert.equal(next.removedIds.length, 500);
+  assert.equal(next.removedIds.at(-1), "new");
+  assert.equal(next.removedIds[0], "old-1");
+});

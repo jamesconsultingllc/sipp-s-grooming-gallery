@@ -8,7 +8,8 @@ export default function PublicGallery({ compact = false }: { compact?: boolean }
   const [filter, setFilter] = useState(allCategories), [selected, setSelected] = useState<PublicPhoto | null>(null);
   const uploaded = data?.photos ?? [];
   // On a failed refresh React Query keeps the last list, which may already hold imported built-ins.
-  const fallback = isError || (data && !data.importedBuiltIns) ? builtInPhotos.filter(b => !uploaded.some(p => p.id === b.id)) : [];
+  // Show the built-ins until a loaded list says they were imported, so the gallery is never blank while loading.
+  const fallback = isError || !data?.importedBuiltIns ? builtInPhotos.filter(b => !uploaded.some(p => p.id === b.id)) : [];
   const photos = [...uploaded, ...fallback];
   const categories = getCategories(photos);
   const filtered = photos.filter(photo => matchesCategory(photo, filter));

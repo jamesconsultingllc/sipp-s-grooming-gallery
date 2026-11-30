@@ -7,7 +7,7 @@
  *   node scripts/import-builtins.mjs production
  *
  * Reads R2_* settings from the environment or api/local.settings.json. Safe to re-run: photos already in
- * the list are skipped. Once done, the list is marked `importedBuiltIns: true` and the site stops showing
+ * the list are skipped, and once an import has finished, reruns do nothing (so removed photos stay removed). Once done, the list is marked `importedBuiltIns: true` and the site stops showing
  * its built-in copies (so removing an imported photo in /admin really removes it).
  */
 import { readFile } from "node:fs/promises";
@@ -45,6 +45,8 @@ export async function shrink(buffer) {
 
 /** Appends the built-ins after existing photos (keeping their original order) and marks the import done. */
 export function addBuiltIns(manifest, photos) {
+  // A finished import must never run again: the owner may have removed some of these photos since.
+  if (manifest.importedBuiltIns) return { manifest, added: 0 };
   const known = new Set(manifest.photos.map((photo) => photo.id));
   const existing = manifest.photos.flatMap((photo) => photo.categories);
   const added = photos.filter((photo) => !known.has(photo.id)).map((photo) => ({
@@ -84,6 +86,10 @@ async function main() {
   const r2 = createR2(r2Config(await loadSettings()), target);
   const builtIns = readBuiltIns(await readFile(path.join(root, "src/lib/gallery-builtins.ts"), "utf8"));
   const { manifest } = await r2.readList();
+  if (manifest.importedBuiltIns) {
+    console.log(`The built-in photos were already imported into ${target}; nothing to do.`);
+    return;
+  }
   const present = new Set(manifest.photos.map((photo) => photo.id));
 
   const photos = [];

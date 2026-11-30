@@ -26,7 +26,7 @@ npm --prefix api run import-builtins -- preview      # check the preview site's 
 npm --prefix api run import-builtins -- production
 ```
 
-The script resizes each photo to at most 2400 px, strips metadata, and is safe to re-run. It marks
+The script resizes each photo to at most 2400 px, strips metadata, and is safe to re-run if interrupted; once an import has finished, reruns do nothing, so photos removed in `/admin` stay removed. It marks
 `gallery.json` with `"importedBuiltIns": true`, which tells the site to stop showing its built-in copies.
 
 The admin and gallery UI were designed in Lovable (see `AGENTS.md`). Two features are built

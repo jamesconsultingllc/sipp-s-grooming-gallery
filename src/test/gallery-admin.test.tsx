@@ -118,6 +118,12 @@ test("gallery shows built-in photos when the list fails", async () => {
   expect(await screen.findByLabelText("View Precision skin fade")).toBeInTheDocument();
 });
 
+test("gallery shows built-in photos while the list is still loading", async () => {
+  vi.mocked(fetch).mockImplementation(() => new Promise(() => {}));
+  view(<PublicGallery />);
+  expect(await screen.findByLabelText("View Precision skin fade")).toBeInTheDocument();
+});
+
 test("gallery shows built-in photos until they are imported", async () => {
   view(<PublicGallery />);
   expect(await screen.findByLabelText("View Precision skin fade")).toBeInTheDocument();

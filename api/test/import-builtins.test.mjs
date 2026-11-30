@@ -43,3 +43,10 @@ test("reads local.settings.json saved with a byte-order mark and reports broken 
   await assert.rejects(loadSettings(bad, {}), /isn't valid JSON/);
   assert.deepEqual(await loadSettings(path.join(dir, "missing.json"), { R2_BUCKET: "env" }), { R2_BUCKET: "env" });
 });
+
+test("a finished import never runs again, so removed built-ins stay removed", () => {
+  const imported = { version: 1, importedBuiltIns: true, photos: [] };
+  const { manifest, added } = addBuiltIns(imported, [{ id: "a", categories: ["Fades"] }]);
+  assert.equal(added, 0);
+  assert.deepEqual(manifest.photos, []);
+});

@@ -9,6 +9,7 @@ import { checkSession, environment, expiredMessage, getCategories, matchesCatego
 import UploadBatch from "@/components/gallery/UploadBatch";
 import PublishedPhoto from "@/components/gallery/PublishedPhoto";
 import RenameCategory from "@/components/gallery/RenameCategory";
+import { logoutUrl } from "@/lib/admin-session";
 const loginUrl = "/.auth/login/aad?post_login_redirect_uri=/admin";
 async function readAccess() {
   const response = await fetch("/.auth/me", { cache: "no-store", redirect: "manual", credentials: "same-origin" });
@@ -42,7 +43,7 @@ export default function Admin() {
   return <div className="min-h-screen bg-background"><header className="border-b border-border"><div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex justify-between items-center gap-4"><Link to="/" className="font-display text-xl sm:text-2xl text-gold-gradient font-bold">SIPP THE SURGEON</Link><Button asChild variant="ghost" size="sm"><Link to="/gallery"><ArrowLeft />Gallery</Link></Button></div></header>
     <main className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
       {environment === "preview" && <p role="status" className="mt-5 px-4 py-3 border-l-2 border-primary bg-primary/10 text-sm text-foreground">Preview site: changes made here only affect the preview gallery, not the live site.</p>}
-      <div className="pt-8 pb-6 border-b border-border flex flex-wrap items-end justify-between gap-5"><div><p className="flex items-center gap-2 text-xs uppercase text-primary mb-3"><ShieldCheck size={16} />The Art of Barbering</p><h1 className="font-display font-bold text-4xl sm:text-5xl text-gold-gradient">Gallery Admin</h1></div>{access.data && <Button asChild variant="outline" size="sm"><a href="/.auth/logout?post_logout_redirect_uri=/"><LogOut />Sign out</a></Button>}</div>
+      <div className="pt-8 pb-6 border-b border-border flex flex-wrap items-end justify-between gap-5"><div><p className="flex items-center gap-2 text-xs uppercase text-primary mb-3"><ShieldCheck size={16} />The Art of Barbering</p><h1 className="font-display font-bold text-4xl sm:text-5xl text-gold-gradient">Gallery Admin</h1></div>{access.data && <Button asChild variant="outline" size="sm"><a href={logoutUrl}><LogOut />Sign out</a></Button>}</div>
       {expired || access.error instanceof SessionExpiredError ? <SessionNotice /> : access.isPending ? <p role="status" className="py-12 text-muted-foreground">Checking administrator access…</p> : access.data ? <AdminTools expire={() => setExpired(true)} /> : <div className="py-12 space-y-5"><p role={access.isError ? "alert" : undefined} className="text-muted-foreground">{access.error?.message ?? "Administrator access is required to manage the gallery."}</p><Button asChild><a href={loginUrl}><LogIn />Sign in</a></Button></div>}
     </main></div>;
 }

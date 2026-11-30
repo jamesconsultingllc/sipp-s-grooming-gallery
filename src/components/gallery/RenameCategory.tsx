@@ -13,8 +13,10 @@ export default function RenameCategory({ used, categories, onError }: { used: st
     if (!categoryPattern.test(name)) { setError("Use a valid category name with 1–30 characters."); return; }
     if (isReservedCategory(name)) { setError(reservedMessage); return; }
     setBusy(true); setError(""); setMessage("");
-    try { const data = await galleryRequest("gallery-rename-category", { from, to: name }); setMessage(`Renamed ${from} to ${data.category} on ${data.changed} photos.`); setFrom(""); setTo(""); await client.invalidateQueries({ queryKey: galleryKey }); }
-    catch (e) { setError(e instanceof Error ? e.message : "The category could not be renamed."); onError(e); } finally { setBusy(false); }
+    try { const data = await galleryRequest("gallery-rename-category", { from, to: name }); setMessage(`Renamed ${from} to ${data.category} on ${data.changed} photos.`); setFrom(""); setTo(""); }
+    catch (e) { setError(e instanceof Error ? e.message : "The category could not be renamed."); onError(e); }
+    // Refresh even after an error: the rename may have been saved with only its response lost.
+    finally { setBusy(false); void client.invalidateQueries({ queryKey: galleryKey }); }
   };
   return <section className="py-8 border-b border-border" aria-labelledby="rename-heading"><h2 id="rename-heading" className="text-2xl text-primary mb-4">Manage categories</h2>
     <p className="text-sm text-muted-foreground mb-4">Choosing an existing category’s name merges the two.</p>

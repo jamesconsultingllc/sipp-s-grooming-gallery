@@ -344,3 +344,11 @@ test("the public filter follows a category's new capitalization", async () => {
   expect(await screen.findByRole("button", { name: "KIDS" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByLabelText("View Sharp fade")).toBeInTheDocument();
 });
+
+test("a failed change still refreshes the list, in case it was saved", async () => {
+  handler = url => url.endsWith("gallery-rotate") ? json({ error: "The photo storage didn't respond. Please try again." }, 502) : undefined;
+  view(<Admin />);
+  fireEvent.click(await screen.findByLabelText("Rotate Sharp fade left"));
+  await screen.findByText("The photo storage didn't respond. Please try again.");
+  await waitFor(() => expect(calls("gallery.json").length).toBeGreaterThan(1));
+});

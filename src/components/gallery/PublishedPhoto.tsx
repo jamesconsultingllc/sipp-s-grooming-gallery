@@ -24,9 +24,10 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
         const updated = photoSchema.parse(result.photo);
         client.setQueryData<GalleryData>(galleryKey, previous => previous && { ...previous, photos: previous.photos.map(item => item.id === updated.id ? updated : item) });
       }
-      await client.invalidateQueries({ queryKey: galleryKey }); setMessage(success); if (path === "gallery-delete") onRemoved(); return true;
+      setMessage(success); if (path === "gallery-delete") onRemoved(); return true;
     } catch (e) { setError(e instanceof Error ? e.message : "This photo could not be updated."); onError(e); return false; }
-    finally { setBusy(false); }
+    // Refresh even after an error: the change may have been saved with only its response lost.
+    finally { setBusy(false); void client.invalidateQueries({ queryKey: galleryKey }); }
   };
   const tool = (label: string, icon: React.ReactNode, action: () => void, destructive = false) => <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" aria-label={label} disabled={busy} onClick={action} className={destructive ? "text-destructive" : "text-primary"}>{icon}</Button></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
   return <article className={`border bg-card rounded-md overflow-hidden min-w-0 ${checked ? "border-primary ring-2 ring-primary" : "border-border"}`}>

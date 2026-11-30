@@ -110,7 +110,12 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
   const image = await processImage(Buffer.from(await request.arrayBuffer()));
 
   const listed = (await r2.readList()).manifest.photos.find((entry) => entry.id === id);
-  if (listed) return { photo: listed };
+  if (listed) {
+    // An earlier attempt was saved; keep the image but apply the details sent now, which the owner may have edited.
+    if (listed.alt === details.alt && listed.categories.join("\n") === details.categories.join("\n")) return { photo: listed };
+    const manifest = await r2.updateList((list) => editPhoto(list, id, details));
+    return { photo: manifest.photos.find((entry) => entry.id === id) };
+  }
 
   const file = `photos/${id}.${image.extension}`;
   const photo = {

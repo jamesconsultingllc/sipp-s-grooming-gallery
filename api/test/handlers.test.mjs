@@ -190,6 +190,20 @@ test("retrying an upload with the same upload ID never lists the photo twice", a
   assert.equal((await galleryUpload(upload(Buffer.from(jpegBytes), { headers: { "x-gallery-upload-id": "../x" } }), context(), options)).status, 400);
 });
 
+test("a retry after a lost response applies details edited since the first attempt", async () => {
+  const { r2, options } = setup();
+  const uploadId = "8e1f0c4a-1b2c-4d3e-8f90-0123456789ab";
+  const bytes = await jpeg();
+  const lost = async (request) => { const response = await r2.fetcher(request); if (request.method === "PUT" && request.url.endsWith("/gallery.json")) throw new TypeError("network"); return response; };
+  const send = (alt, categories, fetcher) => galleryUpload(upload(Buffer.from(bytes), { alt, categories, headers: { "x-gallery-upload-id": uploadId } }), context(), { ...options, fetcher });
+  assert.equal((await send("Fade", ["Fades"], lost)).status, 502);
+  const retry = await send("Low skin fade", ["Fades", "Kids"], r2.fetcher);
+  assert.equal(retry.status, 200, JSON.stringify(retry.jsonBody));
+  const photos = r2.list("production").photos;
+  assert.equal(photos.length, 1);
+  assert.deepEqual([photos[0].alt, photos[0].categories], ["Low skin fade", ["Fades", "Kids"]]);
+});
+
 test("a failed attempt never deletes the file another attempt with the same upload ID published", async () => {
   const { r2, options } = setup();
   const uploadId = "7e1f0c4a-1b2c-4d3e-8f90-0123456789ab";

@@ -1,0 +1,51 @@
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, X, Upload, RefreshCw } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { detailsSchema, galleryKey, SessionExpiredError } from "@/lib/gallery-photos";
+import { runUploadQueue, uploadPhoto, validateFile } from "@/lib/gallery-uploads";
+import PhotoDetails from "./PhotoDetails";
+type BatchPhoto = { id: string; file: File; preview: string; alt: string; categories: string[]; status: "waiting" | "uploading" | "published" | "failed"; error?: string };
+export default function UploadBatch({ categories, onAdd, onError }: { categories: string[]; onAdd: (name: string) => void; onError: (error: unknown) => void }) {
+  const [photos, setPhotos] = useState<BatchPhoto[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null), previews = useRef(new Set<string>());
+  const client = useQueryClient();
+  useEffect(() => () => { previews.current.forEach(url => URL.revokeObjectURL(url)); }, []);
+  const addFiles = (files: File[]) => {
+    const accepted: BatchPhoto[] = []; const errors: string[] = [];
+    files.forEach(file => { try { validateFile(file); const preview = URL.createObjectURL(file); previews.current.add(preview); accepted.push({ id: crypto.randomUUID(), file, preview, alt: "", categories: [], status: "waiting" }); } catch (e) { errors.push(`${file.name}: ${e instanceof Error ? e.message : "Invalid photo."}`); } });
+    setPhotos(previous => [...previous, ...accepted]); setError(errors.join(" "));
+  };
+  const update = (id: string, changes: Partial<BatchPhoto>) => setPhotos(previous => previous.map(p => p.id === id ? { ...p, ...changes } : p));
+  const waiting = photos.filter(p => p.status === "waiting"), failed = photos.filter(p => p.status === "failed");
+  const valid = (items: BatchPhoto[]) => items.length > 0 && items.every(p => detailsSchema.safeParse({ alt: p.alt, categories: p.categories }).success);
+  const publish = async (retry: boolean) => {
+    setBusy(true); setError(""); let expired = false;
+    try { await runUploadQueue(retry ? failed : waiting, async photo => {
+      if (expired) return;
+      update(photo.id, { status: "uploading", error: undefined });
+      try { await uploadPhoto(photo.file, photo.alt, photo.categories); update(photo.id, { status: "published" }); await client.invalidateQueries({ queryKey: galleryKey }); }
+      catch (e) { update(photo.id, { status: "failed", error: e instanceof Error ? e.message : "The photo could not be uploaded." }); if (e instanceof SessionExpiredError) expired = true; onError(e); }
+    }); } finally { setBusy(false); }
+  };
+  const published = photos.filter(p => p.status === "published").length;
+  return <section aria-labelledby="upload-heading" className="py-8 border-b border-border">
+    <div className="flex items-center justify-between gap-4 mb-5"><h2 id="upload-heading" className="text-2xl text-primary">Upload photos</h2><span className="text-sm text-muted-foreground">JPEG · PNG · WebP</span></div>
+    <input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp" className="sr-only" aria-label="Choose photos to upload" disabled={busy} onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+    <div className="border border-dashed border-primary/40 bg-primary/5 py-8 px-4 text-center rounded-md" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!busy) addFiles(Array.from(e.dataTransfer.files)); }}>
+      <ImagePlus className="mx-auto h-8 w-8 text-primary mb-3" aria-hidden="true" /><Button variant="outline" onClick={() => input.current?.click()} disabled={busy}><ImagePlus aria-hidden="true" />Choose photos</Button>
+    </div>
+    {error && <p role="alert" className="text-sm text-destructive mt-3">{error}</p>}
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 mt-5">{photos.map(photo => <article key={photo.id} className="bg-card border border-border rounded-md overflow-hidden min-w-0">
+      <div className="relative"><img src={photo.preview} alt={photo.alt || photo.file.name} className="w-full aspect-[4/3] object-cover" /><Button size="icon" variant="secondary" className="absolute top-2 right-2" aria-label={`Remove ${photo.file.name} from batch`} disabled={busy} onClick={() => { URL.revokeObjectURL(photo.preview); previews.current.delete(photo.preview); setPhotos(previous => previous.filter(p => p.id !== photo.id)); }}><X /></Button></div>
+      <div className="p-4 space-y-4"><p className="text-xs text-muted-foreground break-all">{photo.file.name}</p><PhotoDetails label={photo.file.name} alt={photo.alt} selected={photo.categories} categories={categories} onAlt={alt => update(photo.id, { alt })} onCategories={values => update(photo.id, { categories: values })} onAdd={onAdd} disabled={busy || photo.status === "published"} />
+        <p role="status" className="text-sm text-primary">{photo.status === "waiting" ? "Waiting" : photo.status === "uploading" ? "Uploading…" : photo.status === "published" ? "Published" : "Failed"}</p>
+        {photo.error && <p role="alert" className="text-sm text-destructive">{photo.error}</p>}
+      </div>
+    </article>)}</div>
+    {photos.length > 0 && <div className="mt-5 flex flex-wrap items-center gap-3"><Button onClick={() => publish(false)} disabled={busy || !valid(waiting)}><Upload aria-hidden="true" />Upload {waiting.length} photos</Button>
+      {failed.length > 0 && <Button variant="outline" onClick={() => publish(true)} disabled={busy || !valid(failed)}><RefreshCw aria-hidden="true" />Retry failed uploads</Button>}
+      <p role="status" className="text-sm text-muted-foreground">{published} of {photos.length} photos published.</p>
+    </div>}
+  </section>;
+}

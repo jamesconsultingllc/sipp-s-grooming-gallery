@@ -1,0 +1,24 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { canonicalCategory, categoryPattern, galleryKey, normalizeCategory } from "@/lib/gallery-photos";
+import { galleryRequest } from "@/lib/gallery-uploads";
+export default function RenameCategory({ used, categories, onError }: { used: string[]; categories: string[]; onError: (error: unknown) => void }) {
+  const [from, setFrom] = useState(""), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
+  const client = useQueryClient();
+  const rename = async () => {
+    const name = canonicalCategory(to, categories);
+    if (!categoryPattern.test(name)) { setError("Use a valid category name with 1–30 characters."); return; }
+    setBusy(true); setError(""); setMessage("");
+    try { const data = await galleryRequest("gallery-rename-category", { from, to: name }); setMessage(`Renamed ${from} to ${data.category} on ${data.changed} photos.`); setFrom(""); setTo(""); await client.invalidateQueries({ queryKey: galleryKey }); }
+    catch (e) { setError(e instanceof Error ? e.message : "The category could not be renamed."); onError(e); } finally { setBusy(false); }
+  };
+  return <section className="py-8 border-b border-border" aria-labelledby="rename-heading"><h2 id="rename-heading" className="text-2xl text-primary mb-4">Manage categories</h2>
+    <p className="text-sm text-muted-foreground mb-4">Choosing an existing category’s name merges the two.</p>
+    <div className="grid sm:grid-cols-[1fr_1fr_auto] gap-3 items-end"><label className="text-sm">Category<select value={from} disabled={busy || !used.length} onChange={e => setFrom(e.target.value)} aria-label="Category to rename" className="mt-2 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Choose category</option>{used.map(c => <option key={c}>{c}</option>)}</select></label>
+      <label className="text-sm">New name<Input value={to} disabled={busy} onChange={e => { setTo(e.target.value); setError(""); }} aria-label="New category name" className="mt-2" onKeyDown={e => { if (e.key === "Enter" && from && to.trim() && !busy) void rename(); }} /></label>
+      <Button disabled={busy || !used.includes(from) || !normalizeCategory(to)} onClick={rename}>{busy ? "Renaming…" : "Rename"}</Button>
+    </div>{error && <p role="alert" className="text-sm text-destructive mt-3">{error}</p>}{message && <p role="status" className="text-sm text-primary mt-3">{message}</p>}
+  </section>;
+}

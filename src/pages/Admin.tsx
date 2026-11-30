@@ -1,148 +1,48 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, LogIn, LogOut, ShieldCheck, RefreshCw } from "lucide-react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import CategoryPicker from "@/components/admin/CategoryPicker";
-import PublishedPhotos from "@/components/admin/PublishedPhotos";
-import { galleryEnvironment, galleryPhotosQueryKey, useGalleryPhotos } from "@/lib/gallery-photos";
-import {
-  galleryCategoriesFor, maxDescriptionLength, mergeGalleryCategories, uploadGalleryBatch, type GalleryUploadItem,
-} from "@/lib/gallery-uploads";
-
-const sessionSchema = z.object({
-  clientPrincipal: z.object({ userRoles: z.array(z.string()) }).nullable(),
-});
-
-const Admin = () => {
-  const [access, setAccess] = useState<"loading" | "allowed" | "denied">("loading");
-  const [items, setItems] = useState<GalleryUploadItem[]>([]);
-  const queryClient = useQueryClient();
-  const photos = useGalleryPhotos();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    async function checkAccess() {
-      try {
-        const response = await fetch("/.auth/me", { signal: controller.signal });
-        if (!response.ok) throw new Error("Unable to check your administrator session.");
-        const session = sessionSchema.parse(await response.json());
-        setAccess(session.clientPrincipal?.userRoles.includes("gallery_admin") ? "allowed" : "denied");
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setError("Unable to check your administrator session. Sign in on the deployed site.");
-        setAccess("denied");
-      }
-    }
-    void checkAccess();
-    return () => controller.abort();
-  }, []);
-
-  // Existing categories, plus categories added to other photos in this batch.
-  const categoryOptions = mergeGalleryCategories(
-    galleryCategoriesFor(photos.data ?? []),
-    items.flatMap((item) => item.categories),
-  );
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!items.length || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      await uploadGalleryBatch(items, (id, status, error) => {
-        setItems((current) => current.map((item) => item.id === id ? { ...item, status, error } : item));
-      });
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "Upload failed.");
-    } finally {
-      setBusy(false);
-      void queryClient.invalidateQueries({ queryKey: galleryPhotosQueryKey });
-    }
-  }
-
-  function updateItem(id: string, changes: Partial<GalleryUploadItem>) {
-    setItems((current) => current.map((item) => item.id === id ? { ...item, ...changes } : item));
-  }
-
-  const remaining = items.filter((item) => item.status !== "uploaded");
-  const uploadedCount = items.length - remaining.length;
-  const incomplete = remaining.some((item) => !item.alt.trim() || item.categories.length === 0);
-
-  return (
-    <main className="min-h-screen bg-background px-6 py-16">
-      <div className="mx-auto max-w-xl space-y-8">
-        <Link to="/" className="text-primary">Back to home</Link>
-        <h1 className="font-display text-4xl font-bold">Gallery Admin</h1>
-        {galleryEnvironment !== "production" && (
-          <p role="note" className="rounded-md border border-primary/40 p-4 text-sm">
-            Preview site: changes made here only affect the preview gallery, not the live site.
-          </p>
-        )}
-        {error && <p role="alert" className="text-destructive">{error}</p>}
-        {access === "loading" && <p role="status">Checking administrator access...</p>}
-        {access === "denied" && (
-          <div className="space-y-4">
-            <p>Sign in with an account assigned the gallery_admin role to upload photos.</p>
-            <a className="text-primary underline" href="/.auth/login/aad?post_login_redirect_uri=/admin">Sign in</a>
-          </div>
-        )}
-        {access === "allowed" && (
-          <>
-            <p className="text-muted-foreground">Select multiple JPEG, PNG, or WebP photos. Large photos are resized automatically. Add a description and one or more categories for each photo, then upload them together. Published photos appear on the site right away.</p>
-            <form onSubmit={submit} className="space-y-6">
-              <fieldset disabled={busy} className="space-y-6">
-                <div className="space-y-2">
-                  <Label htmlFor="photo">Photo</Label>
-                  <Input id="photo" type="file" accept="image/jpeg,image/png,image/webp" multiple
-                    onChange={(event) => {
-                      const selected = Array.from(event.target.files ?? []).map((file): GalleryUploadItem => ({
-                        id: crypto.randomUUID(), file, alt: "", categories: [], status: "pending",
-                      }));
-                      setItems((current) => [...current, ...selected]);
-                      event.target.value = "";
-                    }} />
-                </div>
-                {items.map((item) => (
-                  <div key={item.id} className="space-y-3 rounded-md border border-border p-4">
-                    <p className="break-all font-semibold">{item.file.name}</p>
-                    <Label htmlFor={`description-${item.id}`}>Description for {item.file.name}</Label>
-                    <Input id={`description-${item.id}`} value={item.alt}
-                      onChange={(event) => updateItem(item.id, { alt: event.target.value })}
-                      disabled={item.status === "uploaded"} required maxLength={maxDescriptionLength} placeholder="Precision skin fade" />
-                    <CategoryPicker label={`Categories for ${item.file.name}`} value={item.categories} options={categoryOptions}
-                      disabled={item.status === "uploaded"} onChange={(categories) => updateItem(item.id, { categories })} />
-                    {item.status === "uploading" && <p>Uploading...</p>}
-                    {item.status === "uploaded" && <p>Published. It's in the gallery now.</p>}
-                    {item.error && <p role="alert" className="text-destructive">{item.error}</p>}
-                    <Button type="button" variant="outline"
-                      onClick={() => setItems((current) => current.filter((entry) => entry.id !== item.id))}>
-                      Remove {item.file.name}
-                    </Button>
-                  </div>
-                ))}
-                <Button type="submit" disabled={!remaining.length || incomplete || busy}>
-                  {busy ? "Uploading..." : `Upload ${remaining.length} photo${remaining.length === 1 ? "" : "s"}`}
-                </Button>
-              </fieldset>
-            </form>
-            {!!items.length && (
-              <p role="status">
-                {uploadedCount} of {items.length} photos published.
-                {!busy && items.some((item) => item.status === "failed") && " Fix the errors and upload again to retry only unsuccessful photos."}
-              </p>
-            )}
-            <PublishedPhotos />
-            <a href="/.auth/logout?post_logout_redirect_uri=/" className="inline-block text-primary underline">Sign out</a>
-          </>
-        )}
-      </div>
-    </main>
-  );
-};
-
-export default Admin;
+import { checkSession, environment, expiredMessage, getCategories, matchesCategory, SessionExpiredError, useGalleryPhotos } from "@/lib/gallery-photos";
+import UploadBatch from "@/components/gallery/UploadBatch";
+import PublishedPhoto from "@/components/gallery/PublishedPhoto";
+import RenameCategory from "@/components/gallery/RenameCategory";
+const loginUrl = "/.auth/login/aad?post_login_redirect_uri=/admin";
+async function readAccess() {
+  const response = await fetch("/.auth/me", { cache: "no-store", redirect: "manual", credentials: "same-origin" });
+  checkSession(response);
+  if (!response.ok) throw new Error("Administrator access could not be checked. Please sign in again.");
+  const result = z.object({ clientPrincipal: z.object({ userRoles: z.array(z.string()) }).nullable() }).safeParse(await response.json().catch(() => null));
+  if (!result.success) throw new Error("Administrator access is unavailable here. Sign in on the deployed site.");
+  return result.data.clientPrincipal?.userRoles.includes("gallery_admin") ?? false;
+}
+function AdminTools({ expire }: { expire: () => void }) {
+  const gallery = useGalleryPhotos();
+  const [added, setAdded] = useState<string[]>([]), [search, setSearch] = useState(""), [filter, setFilter] = useState("All"), [notice, setNotice] = useState("");
+  const photos = gallery.data ?? [];
+  const categories = getCategories([...photos, { categories: added }]);
+  const used = getCategories(photos).filter(c => photos.some(p => p.categories.some(n => n.toLowerCase() === c.toLowerCase())));
+  const add = (name: string) => setAdded(previous => previous.includes(name) ? previous : [...previous, name]);
+  const onError = (e: unknown) => { if (e instanceof SessionExpiredError) expire(); };
+  if (gallery.error instanceof SessionExpiredError) return <SessionNotice />;
+  const filtered = photos.filter(p => matchesCategory(p, filter) && p.alt.toLowerCase().includes(search.toLowerCase()));
+  return <><UploadBatch categories={categories} onAdd={add} onError={onError} /><RenameCategory used={used} categories={categories} onError={onError} />
+    <section className="py-8" aria-labelledby="published-heading"><div className="flex flex-wrap justify-between items-center gap-3 mb-5"><h2 id="published-heading" className="text-2xl text-primary">Published photos <span className="text-muted-foreground text-lg">{photos.length}</span></h2><Button variant="ghost" size="icon" aria-label="Refresh published photos" onClick={() => { void gallery.refetch(); }}><RefreshCw /></Button></div>
+      <div className="grid sm:grid-cols-2 gap-3 mb-5"><Input value={search} onChange={e => setSearch(e.target.value)} aria-label="Search published photos" placeholder="Search descriptions" /><select className="h-10 rounded-md border border-input bg-background px-3 text-sm" aria-label="Filter published photos by category" value={filter} onChange={e => setFilter(e.target.value)}><option>All</option>{categories.map(c => <option key={c}>{c}</option>)}</select></div>
+      {notice && <p role="status" className="text-primary text-sm mb-4">{notice}</p>}
+      {gallery.isPending ? <p role="status" className="text-muted-foreground py-8">Loading photos…</p> : gallery.isError ? <div role="alert" className="text-destructive py-4">{gallery.error.message}</div> : !photos.length ? <p className="py-12 text-muted-foreground text-center">No uploaded photos yet.</p> : !filtered.length ? <p className="py-12 text-muted-foreground text-center">No matching photos.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">{filtered.map(photo => <PublishedPhoto key={photo.id} photo={photo} categories={categories} onAdd={add} onError={onError} onRemoved={() => setNotice("Removed from the gallery")} />)}</div>}
+    </section></>;
+}
+function SessionNotice() { return <div className="py-12 space-y-5"><p role="alert" className="text-destructive">{expiredMessage}</p><Button asChild><a href={loginUrl}><LogIn />Sign in</a></Button></div>; }
+export default function Admin() {
+  const access = useQuery({ queryKey: ["gallery-admin-access"], queryFn: readAccess, retry: false, staleTime: 0 });
+  const [expired, setExpired] = useState(false);
+  return <div className="min-h-screen bg-background"><header className="border-b border-border"><div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex justify-between items-center gap-4"><Link to="/" className="font-display text-xl sm:text-2xl text-gold-gradient font-bold">SIPP THE SURGEON</Link><Button asChild variant="ghost" size="sm"><Link to="/gallery"><ArrowLeft />Gallery</Link></Button></div></header>
+    <main className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
+      {environment === "preview" && <p role="status" className="mt-5 px-4 py-3 border-l-2 border-primary bg-primary/10 text-sm text-foreground">Preview site: changes made here only affect the preview gallery, not the live site.</p>}
+      <div className="pt-8 pb-6 border-b border-border flex flex-wrap items-end justify-between gap-5"><div><p className="flex items-center gap-2 text-xs uppercase text-primary mb-3"><ShieldCheck size={16} />The Art of Barbering</p><h1 className="font-display font-bold text-4xl sm:text-5xl text-gold-gradient">Gallery Admin</h1></div>{access.data && <Button asChild variant="outline" size="sm"><a href="/.auth/logout?post_logout_redirect_uri=/"><LogOut />Sign out</a></Button>}</div>
+      {expired || access.error instanceof SessionExpiredError ? <SessionNotice /> : access.isPending ? <p role="status" className="py-12 text-muted-foreground">Checking administrator access…</p> : access.data ? <AdminTools expire={() => setExpired(true)} /> : <div className="py-12 space-y-5"><p role={access.isError ? "alert" : undefined} className="text-muted-foreground">{access.error?.message ?? "Administrator access is required to manage the gallery."}</p><Button asChild><a href={loginUrl}><LogIn />Sign in</a></Button></div>}
+    </main></div>;
+}

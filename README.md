@@ -16,7 +16,14 @@ site immediately, with no redeploy.
   existing category's name merges the two.
 
 Photos built into the site (`src/assets`) always show and aren't managed from `/admin`.
-Cropping is planned for a separate change.
+
+The admin and gallery UI were designed in Lovable (see `AGENTS.md`). Two features are built
+but hidden until their backend pieces exist:
+
+- **Cropping** (`VITE_GALLERY_CROP_ENABLED=true`): saves a crop box without changing the
+  original. Needs a `/api/gallery-crop` endpoint and Cloudflare image transformations.
+- **Resized thumbnails** (`VITE_IMAGE_TRANSFORMS=true`): serves grid images through Cloudflare
+  image transformations. Needs transformations enabled on the `sippthesurgeon.com` zone.
 
 ### Categories
 

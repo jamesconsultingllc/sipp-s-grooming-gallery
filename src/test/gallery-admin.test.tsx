@@ -1,0 +1,159 @@
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { vi, beforeEach, test, expect } from "vitest";
+import Admin from "@/pages/Admin";
+import PublicGallery from "@/components/gallery/PublicGallery";
+import { getCategories } from "@/lib/gallery-photos";
+
+const photo = { id: "11111111-1111-4111-8111-111111111111", file: "photos/a.jpg", alt: "Sharp fade", categories: ["Fades", "Kids"], width: 100, height: 100, uploadedAt: "2026-01-01T00:00:00Z" };
+type Handler = (url: string, init?: RequestInit) => Response | undefined;
+let handler: Handler;
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+beforeEach(() => {
+  handler = () => undefined;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const custom = handler(String(url), init); if (custom) return custom;
+    if (String(url).endsWith("/.auth/me")) return json({ clientPrincipal: { userRoles: ["gallery_admin"] } });
+    if (String(url).endsWith("gallery.json")) return json({ version: 1, photos: [photo, { bad: true }] });
+    return json({ error: "unexpected" }, 500);
+  }));
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 4000, height: 2000, close: vi.fn() })));
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ fillRect: vi.fn(), drawImage: vi.fn(), fillStyle: "" })) as never;
+  HTMLCanvasElement.prototype.toBlob = function (cb: BlobCallback) { cb(new Blob(["x"], { type: "image/jpeg" })); };
+  URL.createObjectURL = vi.fn(() => "blob:preview"); URL.revokeObjectURL = vi.fn();
+});
+const view = (ui: JSX.Element) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><MemoryRouter>{ui}</MemoryRouter></TooltipProvider></QueryClientProvider>);
+const calls = (path: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith(path));
+
+test("non-admins see sign in instead of tools", async () => {
+  handler = url => url.endsWith("/.auth/me") ? json({ clientPrincipal: { userRoles: ["authenticated"] } }) : undefined;
+  view(<Admin />);
+  expect(await screen.findByRole("link", { name: /sign in/i })).toHaveAttribute("href", "/.auth/login/aad?post_login_redirect_uri=/admin");
+  expect(screen.queryByText("Upload photos")).not.toBeInTheDocument();
+});
+
+test("uploads a batch with a new category", async () => {
+  handler = (url, init) => url.endsWith("gallery-upload") ? json({ photo: { ...photo, id: "22222222-2222-4222-8222-222222222222", categories: JSON.parse(decodeURIComponent((init?.headers as Record<string, string>)["x-gallery-categories"])) }, environment: "preview" }) : undefined;
+  view(<Admin />);
+  const input = await screen.findByLabelText("Choose photos to upload");
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(input, { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" }), new File(["b"], "two.jpg", { type: "image/jpeg" })] } });
+  fireEvent.change(screen.getByLabelText("Description for one.jpg"), { target: { value: "First" } });
+  fireEvent.change(screen.getByLabelText("New category for one.jpg"), { target: { value: "  kids  " } });
+  fireEvent.click(screen.getByLabelText("Add category for one.jpg"));
+  fireEvent.click(screen.getByLabelText("Fades for one.jpg"));
+  fireEvent.change(screen.getByLabelText("Description for two.jpg"), { target: { value: "Second" } });
+  fireEvent.click(screen.getByLabelText("Kids for two.jpg"));
+  fireEvent.click(screen.getByRole("button", { name: "Upload 2 photos" }));
+  expect(await screen.findByText("2 of 2 photos published.")).toBeInTheDocument();
+  const headers = calls("gallery-upload")[0][1]?.headers as Record<string, string>;
+  expect(JSON.parse(decodeURIComponent(headers["x-gallery-categories"]))).toEqual(["Kids", "Fades"]);
+});
+
+test("limits each photo to five categories", async () => {
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(await screen.findByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" })] } });
+  for (const c of ["Fades", "Beards", "Shop", "Sipp", "Design"]) fireEvent.click(screen.getByLabelText(`${c} for one.jpg`));
+  expect(screen.getByLabelText("Kids for one.jpg")).toBeDisabled();
+});
+
+test("edits, rotates, removes after confirmation and renames", async () => {
+  handler = (url, init) => {
+    if (url.endsWith("gallery-edit")) return json({ photo: { ...photo, alt: "New fade" }, environment: "preview" });
+    if (url.endsWith("gallery-rotate")) return json({ photo: { ...photo, file: "photos/b.jpg" }, environment: "preview" });
+    if (url.endsWith("gallery-delete")) return json({ id: photo.id, environment: "preview" });
+    if (url.endsWith("gallery-rename-category")) return json({ changed: 1, category: JSON.parse(String(init?.body)).to, environment: "preview" });
+  };
+  view(<Admin />);
+  fireEvent.click(await screen.findByLabelText("Edit Sharp fade"));
+  fireEvent.change(screen.getByLabelText("Description for Sharp fade"), { target: { value: "New fade" } });
+  fireEvent.click(screen.getByLabelText("Save changes to Sharp fade"));
+  expect(await screen.findByText("Saved")).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Rotate Sharp fade left"));
+  expect(await screen.findByText("Rotated")).toBeInTheDocument();
+  expect(JSON.parse(String(calls("gallery-rotate")[0][1]?.body)).degrees).toBe(-90);
+  fireEvent.click(screen.getByLabelText("Remove Sharp fade"));
+  expect(calls("gallery-delete")).toHaveLength(0);
+  fireEvent.click(await screen.findByRole("button", { name: "Keep it" }));
+  expect(calls("gallery-delete")).toHaveLength(0);
+  fireEvent.click(screen.getByLabelText("Remove Sharp fade"));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove it" }));
+  await waitFor(() => expect(calls("gallery-delete")).toHaveLength(1));
+  fireEvent.change(screen.getByLabelText("Category to rename"), { target: { value: "Kids" } });
+  fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "fades" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  expect(await screen.findByText("Renamed Kids to Fades on 1 photos.")).toBeInTheDocument();
+});
+
+test("shows API errors and expired sessions", async () => {
+  handler = url => url.endsWith("gallery-edit") ? json({ error: "Photo no longer exists." }, 404) : url.endsWith("gallery-rotate") ? json({}, 401) : undefined;
+  view(<Admin />);
+  fireEvent.click(await screen.findByLabelText("Edit Sharp fade"));
+  fireEvent.click(screen.getByLabelText("Save changes to Sharp fade"));
+  expect(await screen.findByText("Photo no longer exists.")).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Cancel changes to Sharp fade"));
+  fireEvent.click(screen.getByLabelText("Rotate Sharp fade right"));
+  expect(await screen.findByText("Your administrator session has expired. Sign in again.")).toBeInTheDocument();
+});
+
+test("public gallery filters by any category and falls back to built-ins", async () => {
+  view(<PublicGallery />);
+  fireEvent.click(await screen.findByRole("button", { name: "Kids" }));
+  expect(screen.getByLabelText("View Sharp fade")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Beards" }));
+  expect(screen.queryByLabelText("View Sharp fade")).not.toBeInTheDocument();
+});
+
+test("gallery shows built-in photos when the list fails", async () => {
+  handler = url => url.endsWith("gallery.json") ? json({}, 500) : undefined;
+  view(<PublicGallery />);
+  expect(await screen.findByLabelText("View Precision skin fade")).toBeInTheDocument();
+});
+
+test("orders built-in categories before others alphabetically", () => {
+  expect(getCategories([{ categories: ["zebra", "Apple", "fades"] }])).toEqual(["Fades", "Beards", "Shop", "Sipp", "Design", "Apple", "zebra"]);
+});
+
+test("retries only failed photos and preserves server error messages", async () => {
+  let attempts = 0;
+  handler = (url, init) => {
+    if (!url.endsWith("gallery-upload")) return;
+    attempts++;
+    const headers = init?.headers as Record<string, string>;
+    return decodeURIComponent(headers["x-gallery-alt"]) === "Second" && attempts <= 2
+      ? json({ error: "Please try this photo again." }, 400)
+      : json({ photo, environment: "preview" });
+  };
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" }), new File(["b"], "two.jpg", { type: "image/jpeg" })] } });
+  for (const [name, description] of [["one.jpg", "First"], ["two.jpg", "Second"]]) {
+    fireEvent.change(screen.getByLabelText(`Description for ${name}`), { target: { value: description } });
+    fireEvent.click(screen.getByLabelText(`Fades for ${name}`));
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Upload 2 photos" }));
+  await screen.findByText("Please try this photo again.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Retry failed uploads" })).not.toBeDisabled());
+  fireEvent.click(screen.getByRole("button", { name: "Retry failed uploads" }));
+  await screen.findByText("2 of 2 photos published.");
+  expect(calls("gallery-upload")).toHaveLength(3);
+  const headers = calls("gallery-upload")[2][1]?.headers as Record<string, string>;
+  expect(decodeURIComponent(headers["x-gallery-alt"])).toBe("Second");
+});
+
+test.each([401, 403, 302])("expires the session for access response %s", async status => {
+  handler = url => url.endsWith("/.auth/me") ? json({}, status) : undefined;
+  view(<Admin />);
+  expect(await screen.findByText("Your administrator session has expired. Sign in again.")).toBeInTheDocument();
+  expect(screen.queryByText("Upload photos")).not.toBeInTheDocument();
+});
+
+test("null principal has no administrator tools", async () => {
+  handler = url => url.endsWith("/.auth/me") ? json({ clientPrincipal: null }) : undefined;
+  view(<Admin />);
+  await screen.findByRole("link", { name: "Sign in" });
+  expect(screen.queryByText("Upload photos")).not.toBeInTheDocument();
+});

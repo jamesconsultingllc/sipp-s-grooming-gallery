@@ -1,0 +1,48 @@
+import { useState } from "react";
+import { Pencil, RotateCcw, RotateCw, Trash2, Crop } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cropEnabled, detailsSchema, galleryKey, photoSchema, photoUrl, type GalleryPhoto } from "@/lib/gallery-photos";
+import { galleryRequest } from "@/lib/gallery-uploads";
+import PhotoDetails from "./PhotoDetails";
+import CropEditor from "./CropEditor";
+export default function PublishedPhoto({ photo, categories, onAdd, onError, onRemoved }: { photo: GalleryPhoto; categories: string[]; onAdd: (name: string) => void; onError: (error: unknown) => void; onRemoved: () => void }) {
+  const client = useQueryClient();
+  const [editing, setEditing] = useState(false), [confirm, setConfirm] = useState(false), [cropping, setCropping] = useState(false);
+  const [alt, setAlt] = useState(photo.alt), [selected, setSelected] = useState(photo.categories);
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [error, setError] = useState("");
+  const change = async (path: string, body: unknown, success: string) => {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const result = await galleryRequest(path, body);
+      if (result.photo) {
+        const updated = photoSchema.parse(result.photo);
+        client.setQueryData<GalleryPhoto[]>(galleryKey, previous => previous?.map(item => item.id === updated.id ? updated : item));
+      }
+      await client.invalidateQueries({ queryKey: galleryKey }); setMessage(success); if (path === "gallery-delete") onRemoved(); return true;
+    } catch (e) { setError(e instanceof Error ? e.message : "This photo could not be updated."); onError(e); return false; }
+    finally { setBusy(false); }
+  };
+  const tool = (label: string, icon: React.ReactNode, action: () => void, destructive = false) => <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" aria-label={label} disabled={busy} onClick={action} className={destructive ? "text-destructive" : "text-primary"}>{icon}</Button></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
+  return <article className="border border-border bg-card rounded-md overflow-hidden min-w-0">
+    <img src={photoUrl(photo)} alt={photo.alt} width={photo.width} height={photo.height} className="w-full aspect-[4/3] object-cover" loading="lazy" />
+    <div className="p-4 space-y-4">
+      {editing ? <><PhotoDetails label={photo.alt} alt={alt} selected={selected} categories={categories} onAlt={setAlt} onCategories={setSelected} onAdd={onAdd} disabled={busy} />
+        <div className="flex gap-2"><Button disabled={busy || !detailsSchema.safeParse({ alt, categories: selected }).success} aria-label={`Save changes to ${photo.alt}`} onClick={async () => { if (await change("gallery-edit", { id: photo.id, alt: alt.trim(), categories: selected }, "Saved")) setEditing(false); }}>Save</Button><Button variant="outline" disabled={busy} aria-label={`Cancel changes to ${photo.alt}`} onClick={() => setEditing(false)}>Cancel</Button></div></>
+        : <><h3 className="font-body font-semibold break-words">{photo.alt}</h3><div className="flex flex-wrap gap-2">{photo.categories.map(c => <span key={c} className="text-xs text-primary border border-primary/25 px-2 py-1 rounded-sm break-words max-w-full">{c}</span>)}</div>
+        <div className="flex items-center border-t border-border pt-2 gap-1">
+          {tool(`Edit ${photo.alt}`, <Pencil />, () => { setAlt(photo.alt); setSelected(photo.categories); setEditing(true); setMessage(""); setError(""); })}
+          {tool(`Rotate ${photo.alt} left`, <RotateCcw />, () => { void change("gallery-rotate", { id: photo.id, degrees: -90 }, "Rotated"); })}
+          {tool(`Rotate ${photo.alt} right`, <RotateCw />, () => { void change("gallery-rotate", { id: photo.id, degrees: 90 }, "Rotated"); })}
+          {cropEnabled && tool(`Crop ${photo.alt}`, <Crop />, () => setCropping(true))}
+          <span className="flex-1" />{tool(`Remove ${photo.alt}`, <Trash2 />, () => setConfirm(true), true)}
+        </div></>}
+      {busy && <p role="status" className="text-sm text-muted-foreground">Updating…</p>}
+      {message && <p role="status" className="text-sm text-primary">{message}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    </div>
+    <AlertDialog open={confirm} onOpenChange={setConfirm}><AlertDialogContent><AlertDialogTitle>Remove this photo?</AlertDialogTitle><AlertDialogDescription>“{photo.alt}” will be removed from the gallery.</AlertDialogDescription><AlertDialogFooter><AlertDialogCancel>Keep it</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { void change("gallery-delete", { id: photo.id }, "Removed from the gallery"); }}>Yes, remove it</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    {cropping && <CropEditor photo={photo} busy={busy} onClose={() => setCropping(false)} onSave={async crop => { if (!await change("gallery-crop", { id: photo.id, crop }, crop ? "Crop saved" : "Crop reset")) throw new Error("The crop could not be saved. Check your session and try again."); }} />}
+  </article>;
+}

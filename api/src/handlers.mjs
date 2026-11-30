@@ -111,10 +111,21 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
 
   const listed = (await r2.readList()).manifest.photos.find((entry) => entry.id === id);
   if (listed) {
-    // An earlier attempt was saved; keep the image but apply the details sent now, which the owner may have edited
-    // in the batch. If the published photo was edited since (updatedAt), that newer edit wins.
-    if (listed.updatedAt || (listed.alt === details.alt && listed.categories.join("\n") === details.categories.join("\n"))) return { photo: listed };
-    const manifest = await r2.updateList((list) => editPhoto(list, id, details));
+    // An earlier attempt was saved; keep the image but apply the details sent now, which the owner may have
+    // revised in the batch. Edits applied by retries are marked (uploadEditedAt), so an edit made in the published
+    // list is never overwritten: that case is reported as a conflict instead of silently ignored.
+    const now = new Date().toISOString();
+    const manifest = await r2.updateList((list) => {
+      const entry = list.photos.find((p) => p.id === id);
+      if (!entry) throw new GalleryError(409, "This photo changed while it was uploading. Refresh and try again.");
+      const same = entry.alt === details.alt && entry.categories.join("\n").toLowerCase() === details.categories.join("\n").toLowerCase();
+      if (same) return list;
+      if (entry.updatedAt && entry.updatedAt !== entry.uploadEditedAt) {
+        throw new GalleryError(409, "This photo was already published and then edited, so these batch details weren't applied. Edit it under Published photos instead.");
+      }
+      const edited = editPhoto(list, id, details, now);
+      return { ...edited, photos: edited.photos.map((p) => (p.id === id ? { ...p, uploadEditedAt: now } : p)) };
+    });
     return { photo: manifest.photos.find((entry) => entry.id === id) };
   }
 

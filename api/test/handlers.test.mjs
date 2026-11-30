@@ -211,8 +211,19 @@ test("a retry never overwrites an edit made to the published photo after the fir
   const send = (alt) => galleryUpload(upload(Buffer.from(bytes), { alt, headers: { "x-gallery-upload-id": uploadId } }), context(), options);
   assert.equal((await send("First")).status, 200);
   assert.equal((await galleryEdit(json({ id: uploadId, alt: "Edited in the list", categories: ["Fades"] }), context(), options)).status, 200);
-  assert.equal((await send("Batch text")).status, 200);
+  const conflict = await send("Batch text");
+  assert.equal(conflict.status, 409, "reported, not silently ignored");
+  assert.match(conflict.jsonBody.error, /Published photos/);
   assert.equal(r2.list("production").photos[0].alt, "Edited in the list");
+});
+
+test("successive retries can keep revising the batch details", async () => {
+  const { r2, options } = setup();
+  const uploadId = "be1f0c4a-1b2c-4d3e-8f90-0123456789ab";
+  const bytes = await jpeg();
+  const send = (alt) => galleryUpload(upload(Buffer.from(bytes), { alt, headers: { "x-gallery-upload-id": uploadId } }), context(), options);
+  for (const alt of ["First", "Second", "Third"]) assert.equal((await send(alt)).status, 200);
+  assert.equal(r2.list("production").photos[0].alt, "Third");
 });
 
 test("a late upload retry can't relist a photo removed meanwhile", async () => {

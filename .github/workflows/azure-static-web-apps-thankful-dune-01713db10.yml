@@ -24,8 +24,10 @@ concurrency:
 
 jobs:
   swa:
-    uses: jamesconsultingllc/swa-workflows/.github/workflows/free.yml@ca6b85097b80651da39a41eed84aa97bc728d30e # main
+    uses: jamesconsultingllc/swa-workflows/.github/workflows/free.yml@0625a5e10291656baaa4a90d64217805c07b8305 # main
     with:
+      # The org's self-hosted Linux runner (ubuntu-build); it needs Docker, the Azure CLI and jq.
+      runs-on: '["self-hosted", "Linux", "X64"]'
       api-location: api
       output-location: dist
       # Tells the upload API whether photos go to main or the preview test branch.

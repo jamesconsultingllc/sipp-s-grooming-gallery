@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, LogIn, LogOut, ShieldCheck, RefreshCw } from "lucide-react";
@@ -28,10 +28,12 @@ function AdminTools({ expire }: { expire: () => void }) {
   const used = getCategories(photos).filter(c => photos.some(p => p.categories.some(n => n.toLowerCase() === c.toLowerCase())));
   const add = (name: string) => setAdded(previous => previous.includes(name) ? previous : [...previous, name]);
   const onError = (e: unknown) => { if (e instanceof SessionExpiredError) expire(); };
-  if (gallery.error instanceof SessionExpiredError) return <SessionNotice />;
   // A renamed or emptied category drops back to All rather than leaving a filter that matches nothing.
   // Uses the category's current spelling, so buttons and options still match after a case-only rename.
   const activeFilter = categories.find(c => c.toLowerCase() === filter.toLowerCase()) ?? allCategories;
+  // Forget a filter whose category is gone, so it can't silently reapply if the name is used again later.
+  useEffect(() => { if (gallery.isSuccess && activeFilter === allCategories && filter !== allCategories) setFilter(allCategories); }, [gallery.isSuccess, activeFilter, filter]);
+  if (gallery.error instanceof SessionExpiredError) return <SessionNotice />;
   const filtered = photos.filter(p => matchesCategory(p, activeFilter) && p.alt.toLowerCase().includes(search.toLowerCase()));
   const select = (id: string, on: boolean) => setPicked(previous => { const next = new Set(previous); if (on) next.add(id); else next.delete(id); return next; });
   return <><UploadBatch categories={categories} onAdd={add} onError={onError} /><RenameCategory used={used} categories={categories} onError={onError} />

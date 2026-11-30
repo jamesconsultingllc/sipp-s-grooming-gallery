@@ -204,6 +204,17 @@ test("a retry after a lost response applies details edited since the first attem
   assert.deepEqual([photos[0].alt, photos[0].categories], ["Low skin fade", ["Fades", "Kids"]]);
 });
 
+test("a retry never overwrites an edit made to the published photo after the first attempt", async () => {
+  const { r2, options } = setup();
+  const uploadId = "ae1f0c4a-1b2c-4d3e-8f90-0123456789ab";
+  const bytes = await jpeg();
+  const send = (alt) => galleryUpload(upload(Buffer.from(bytes), { alt, headers: { "x-gallery-upload-id": uploadId } }), context(), options);
+  assert.equal((await send("First")).status, 200);
+  assert.equal((await galleryEdit(json({ id: uploadId, alt: "Edited in the list", categories: ["Fades"] }), context(), options)).status, 200);
+  assert.equal((await send("Batch text")).status, 200);
+  assert.equal(r2.list("production").photos[0].alt, "Edited in the list");
+});
+
 test("a late upload retry can't relist a photo removed meanwhile", async () => {
   const { r2, options } = setup();
   const uploadId = "9e1f0c4a-1b2c-4d3e-8f90-0123456789ab";

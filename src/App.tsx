@@ -21,7 +21,8 @@ const App = () => (
           <Route path="/" element={<Index />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/gallery" element={<Gallery />} />
-          <Route path="/admin" element={<Admin />} />
+          {/* Case-sensitive, so only the exact /admin path (which Azure restricts to gallery_admin) renders the admin page. */}
+          <Route caseSensitive path="/admin" element={<Admin />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
         </Routes>

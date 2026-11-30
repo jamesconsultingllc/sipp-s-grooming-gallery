@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { vi, beforeEach, test, expect } from "vitest";
 import Admin from "@/pages/Admin";
 import PublicGallery from "@/components/gallery/PublicGallery";
+import App from "@/App";
 import { getCategories } from "@/lib/gallery-photos";
 
 const photo = { id: "11111111-1111-4111-8111-111111111111", file: "photos/a.jpg", alt: "Sharp fade", categories: ["Fades", "Kids"], width: 100, height: 100, uploadedAt: "2026-01-01T00:00:00Z" };
@@ -351,4 +352,16 @@ test("a failed change still refreshes the list, in case it was saved", async () 
   fireEvent.click(await screen.findByLabelText("Rotate Sharp fade left"));
   await screen.findByText("The photo storage didn't respond. Please try again.");
   await waitFor(() => expect(calls("gallery.json").length).toBeGreaterThan(1));
+});
+
+test("only the exact /admin path renders the admin page", async () => {
+  window.history.pushState({}, "", "/ADMIN");
+  const { unmount } = render(<App />);
+  expect(await screen.findByRole("heading", { name: "404" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Gallery Admin" })).not.toBeInTheDocument();
+  unmount();
+  window.history.pushState({}, "", "/admin");
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Gallery Admin" })).toBeInTheDocument();
+  window.history.pushState({}, "", "/");
 });

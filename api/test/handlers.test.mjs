@@ -168,6 +168,27 @@ test("retrying an upload with the same upload ID never lists the photo twice", a
   assert.equal((await galleryUpload(upload(Buffer.from(jpegBytes), { headers: { "x-gallery-upload-id": "../x" } }), context(), options)).status, 400);
 });
 
+test("a failed attempt never deletes the file another attempt with the same upload ID published", async () => {
+  const { r2, options } = setup();
+  const uploadId = "7e1f0c4a-1b2c-4d3e-8f90-0123456789ab";
+  const bytes = await jpeg();
+  const send = (fetcher) => galleryUpload(upload(Buffer.from(bytes), { headers: { "x-gallery-upload-id": uploadId } }), context(), { ...options, fetcher });
+  // Attempt B reads the list before attempt A publishes, then its own list save is rejected.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slowRejecting = async (request) => {
+    if (request.method === "PUT" && request.url.endsWith("/gallery.json")) { await gate; return new Response("AccessDenied", { status: 403 }); }
+    return r2.fetcher(request);
+  };
+  const b = send(slowRejecting);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((await send(r2.fetcher)).status, 200, "attempt A publishes");
+  release();
+  assert.equal((await b).status, 502, "attempt B fails");
+  const [listed] = r2.list("production").photos;
+  assert.ok(r2.objects.has(`production/${listed.file}`), "the published photo keeps its file");
+});
+
 test("two rotations at once can't silently lose one", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

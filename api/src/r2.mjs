@@ -38,12 +38,14 @@ export function createR2(config, prefix, fetcher = fetch) {
   }
 
   async function readList() {
-    const response = await send(listKey, { method: "GET" });
+    // Cloudflare weakens ETags (W/"...") on compressed responses, and R2's If-Match never matches a weak
+    // ETag, so ask for the raw bytes and strip any weak marker (the tag itself is the object's hash).
+    const response = await send(listKey, { method: "GET", headers: { "Accept-Encoding": "identity" } });
     if (response.status === 404) return { manifest: emptyManifest(), etag: null };
     if (!response.ok) throw await fail(response, "reading the gallery list");
     const manifest = await response.json();
     if (manifest?.version !== 1 || !Array.isArray(manifest.photos)) throw new Error("The gallery list is not in the expected format.");
-    return { manifest, etag: response.headers.get("etag") };
+    return { manifest, etag: response.headers.get("etag")?.replace(/^W\//, "") ?? null };
   }
 
   return {

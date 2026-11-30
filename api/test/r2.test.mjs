@@ -36,6 +36,17 @@ test("the first save creates the list, later saves are conditional, and the list
   assert.deepEqual(r2.list("production").photos.map((p) => p.id), ["b", "a"]);
 });
 
+test("saves still work when Cloudflare returns a weak ETag for the list", async () => {
+  const r2 = fakeR2({ weakEtags: true });
+  const client = createR2(r2Config(r2Env), "preview", r2.fetcher);
+  await client.updateList((list) => addPhoto(list, photo("a")));
+  await client.updateList((list) => addPhoto(list, photo("b")));
+  const read = r2.log.findLast((entry) => entry.method === "GET");
+  assert.equal(read.headers.get("accept-encoding"), "identity");
+  assert.match(r2.log.at(-1).headers.get("if-match"), /^"[0-9a-f]{32}"$/);
+  assert.deepEqual(r2.list("preview").photos.map((p) => p.id), ["b", "a"]);
+});
+
 test("simultaneous saves are retried so no change is lost", async () => {
   const r2 = fakeR2();
   const client = createR2(r2Config(r2Env), "production", r2.fetcher);

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
 /** In-memory stand-in for R2's S3 API: GET/PUT/DELETE with ETags and conditional writes. */
-export function fakeR2({ bucket = "sipp-gallery", failWith = null } = {}) {
+/** `weakEtags` mimics Cloudflare compressing a response, which turns its ETag into W/"..." */
+export function fakeR2({ bucket = "sipp-gallery", failWith = null, weakEtags = false } = {}) {
   const objects = new Map();
   const log = [];
   const fetcher = async (request) => {
@@ -16,7 +17,7 @@ export function fakeR2({ bucket = "sipp-gallery", failWith = null } = {}) {
     const existing = objects.get(key);
     if (request.method === "GET") {
       if (!existing) return new Response("NoSuchKey", { status: 404 });
-      return new Response(existing.body, { headers: { etag: existing.etag, "content-type": existing.type } });
+      return new Response(existing.body, { headers: { etag: weakEtags ? `W/${existing.etag}` : existing.etag, "content-type": existing.type } });
     }
     if (request.method === "PUT") {
       const ifMatch = request.headers.get("if-match");

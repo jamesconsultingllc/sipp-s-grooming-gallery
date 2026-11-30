@@ -33,6 +33,12 @@ function AdminTools({ expire }: { expire: () => void }) {
   const activeFilter = categories.find(c => c.toLowerCase() === filter.toLowerCase()) ?? allCategories;
   // Forget a filter whose category is gone, so it can't silently reapply if the name is used again later.
   useEffect(() => { if (gallery.isSuccess && activeFilter === allCategories && filter !== allCategories) setFilter(allCategories); }, [gallery.isSuccess, activeFilter, filter]);
+  // Drop selected photos that were removed elsewhere, so bulk actions only count and send photos that exist.
+  useEffect(() => {
+    const current = gallery.data;
+    if (!current) return;
+    setPicked(previous => { const next = new Set([...previous].filter(id => current.some(p => p.id === id))); return next.size === previous.size ? previous : next; });
+  }, [gallery.data]);
   if (gallery.error instanceof SessionExpiredError) return <SessionNotice />;
   const filtered = photos.filter(p => matchesCategory(p, activeFilter) && p.alt.toLowerCase().includes(search.toLowerCase()));
   const select = (id: string, on: boolean) => setPicked(previous => { const next = new Set(previous); if (on) next.add(id); else next.delete(id); return next; });

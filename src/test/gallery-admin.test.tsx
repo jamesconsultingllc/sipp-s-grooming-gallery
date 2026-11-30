@@ -365,3 +365,30 @@ test("only the exact /admin path renders the admin page", async () => {
   expect(await screen.findByRole("heading", { name: "Gallery Admin" })).toBeInTheDocument();
   window.history.pushState({}, "", "/");
 });
+
+test("an open photo closes if it's removed and shows updates while open", async () => {
+  let list = [photo];
+  handler = url => url.endsWith("gallery.json") ? json({ version: 1, photos: list }) : undefined;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><PublicGallery /></MemoryRouter></QueryClientProvider>);
+  fireEvent.click(await screen.findByLabelText("View Sharp fade"));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Sharp fade");
+  list = [{ ...photo, alt: "Sharp fade, updated" }];
+  await client.refetchQueries();
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Sharp fade, updated");
+  list = [];
+  await client.refetchQueries();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+test("photos removed elsewhere leave the selection", async () => {
+  let list = [photo, second];
+  handler = url => url.endsWith("gallery.json") ? json({ version: 1, photos: list }) : undefined;
+  view(<Admin />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select all 2 shown photos" }));
+  expect(screen.getByText("2 selected")).toBeInTheDocument();
+  list = [photo];
+  fireEvent.click(screen.getByLabelText("Refresh published photos"));
+  expect(await screen.findByText("1 selected")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove 1" })).toBeInTheDocument();
+});

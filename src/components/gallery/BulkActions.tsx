@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Tags, Trash2, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -31,6 +31,8 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   const [editing, setEditing] = useState(false), [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [add, setAdd] = useState<string[]>([]), [remove, setRemove] = useState<string[]>([]);
   const chosen = photos.filter(p => selected.has(p.id));
+  // Close the dialogs if every selected photo disappears while they're open.
+  useEffect(() => { if (!chosen.length && !busy) { setEditing(false); setConfirm(false); } }, [chosen.length, busy]);
   const allShown = shown.length > 0 && shown.every(p => selected.has(p.id));
   const used = categories.filter(c => chosen.some(p => p.categories.some(n => same(n, c))));
   const empty = chosen.filter(p => !previewCategories(p, add, remove).length);

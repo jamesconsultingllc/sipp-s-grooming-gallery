@@ -320,3 +320,27 @@ test("a category filter that no longer exists falls back to All", async () => {
   expect(await screen.findByLabelText("Edit Beard trim")).toBeInTheDocument();
   expect(screen.getByLabelText("Filter published photos by category")).toHaveValue("All");
 });
+
+test("thumbnails are made one at a time even when photos are added twice", async () => {
+  let active = 0, peak = 0;
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => { active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 20)); active--; return { width: 480, height: 360, close: vi.fn() }; }));
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  const input = screen.getByLabelText("Choose photos to upload");
+  fireEvent.change(input, { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" }), new File(["b"], "two.jpg", { type: "image/jpeg" })] } });
+  fireEvent.change(input, { target: { files: [new File(["c"], "three.jpg", { type: "image/jpeg" })] } });
+  await screen.findByRole("img", { name: "three.jpg" });
+  expect(peak).toBe(1);
+});
+
+test("the public filter follows a category's new capitalization", async () => {
+  let list = [photo];
+  handler = url => url.endsWith("gallery.json") ? json({ version: 1, photos: list }) : undefined;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><PublicGallery /></MemoryRouter></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Kids" }));
+  list = [{ ...photo, categories: ["Fades", "KIDS"] }];
+  await client.refetchQueries();
+  expect(await screen.findByRole("button", { name: "KIDS" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByLabelText("View Sharp fade")).toBeInTheDocument();
+});

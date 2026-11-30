@@ -11,12 +11,14 @@ export default function UploadBatch({ categories, onAdd, onError }: { categories
   const input = useRef<HTMLInputElement>(null), previews = useRef(new Set<string>());
   const client = useQueryClient();
   const unmounted = useRef(false);
+  // One queue for every selection, so thumbnails are made one at a time even when photos are added repeatedly.
+  const thumbnails = useRef(Promise.resolve());
   useEffect(() => () => { unmounted.current = true; previews.current.forEach(url => URL.revokeObjectURL(url)); }, []);
   const addFiles = (files: File[]) => {
     const accepted: BatchPhoto[] = []; const errors: string[] = [];
     files.forEach(file => { try { validateFile(file); accepted.push({ id: crypto.randomUUID(), file, preview: "", alt: "", categories: [], status: "waiting" }); } catch (e) { errors.push(`${file.name}: ${e instanceof Error ? e.message : "Invalid photo."}`); } });
     setPhotos(previous => [...previous, ...accepted]); setError(errors.join(" ")); setDone("");
-    void (async () => {
+    thumbnails.current = thumbnails.current.then(async () => {
       // One at a time, so only one original is decoded at once; fall back to the original if a browser can't resize.
       for (const photo of accepted) {
         const preview = URL.createObjectURL(await makeThumbnail(photo.file).catch(() => photo.file));
@@ -25,7 +27,7 @@ export default function UploadBatch({ categories, onAdd, onError }: { categories
         previews.current.add(preview);
         setPhotos(previous => previous.map(p => p.id === photo.id ? { ...p, preview } : p));
       }
-    })();
+    }).catch(() => {}); // a failed preview must not stop later ones
   };
   const update = (id: string, changes: Partial<BatchPhoto>) => setPhotos(previous => previous.map(p => p.id === id ? { ...p, ...changes } : p));
   const waiting = photos.filter(p => p.status === "waiting"), failed = photos.filter(p => p.status === "failed");

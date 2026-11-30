@@ -12,7 +12,8 @@ export default function PublicGallery({ compact = false }: { compact?: boolean }
   const fallback = isError || !data?.importedBuiltIns ? builtInPhotos.filter(b => !uploaded.some(p => p.id === b.id)) : [];
   const photos = [...uploaded, ...fallback];
   const categories = getCategories(photos);
-  const activeFilter = categories.some(c => c.toLowerCase() === filter.toLowerCase()) ? filter : allCategories;
+  // The category's current spelling, or All once it's gone, so the pressed button always matches.
+  const activeFilter = categories.find(c => c.toLowerCase() === filter.toLowerCase()) ?? allCategories;
   const filtered = photos.filter(photo => matchesCategory(photo, activeFilter));
   const visible = compact ? filtered.slice(0, 6) : filtered;
   return <><div className={`flex flex-wrap gap-2 mb-8 ${compact ? "justify-center" : ""}`} aria-label="Gallery categories">{[allCategories, ...categories.filter(c => !isReservedCategory(c))].map(category => <Button key={category} variant={activeFilter === category ? "default" : "outline"} aria-pressed={activeFilter === category} onClick={() => setFilter(category)} className="font-body text-xs uppercase h-auto min-h-10 whitespace-normal max-w-full break-words">{category}</Button>)}</div>

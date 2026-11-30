@@ -30,7 +30,8 @@ function AdminTools({ expire }: { expire: () => void }) {
   const onError = (e: unknown) => { if (e instanceof SessionExpiredError) expire(); };
   if (gallery.error instanceof SessionExpiredError) return <SessionNotice />;
   // A renamed or emptied category drops back to All rather than leaving a filter that matches nothing.
-  const activeFilter = categories.some(c => c.toLowerCase() === filter.toLowerCase()) ? filter : allCategories;
+  // Uses the category's current spelling, so buttons and options still match after a case-only rename.
+  const activeFilter = categories.find(c => c.toLowerCase() === filter.toLowerCase()) ?? allCategories;
   const filtered = photos.filter(p => matchesCategory(p, activeFilter) && p.alt.toLowerCase().includes(search.toLowerCase()));
   const select = (id: string, on: boolean) => setPicked(previous => { const next = new Set(previous); if (on) next.add(id); else next.delete(id); return next; });
   return <><UploadBatch categories={categories} onAdd={add} onError={onError} /><RenameCategory used={used} categories={categories} onError={onError} />

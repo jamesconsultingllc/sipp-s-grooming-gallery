@@ -320,14 +320,17 @@ test("a rotation whose save committed but answered 503 keeps its new file", asyn
   assert.ok(!r2.objects.has(`production/${photo.file}`), "the old file was cleaned up");
 });
 
-test("a rotation whose saves all answered 503 without saving leaves no orphaned file", async () => {
+test("a rotation keeps its new file after an uncertain save, even if a later read doesn't list it", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;
-  const unavailable = async (request) => (request.method === "PUT" && request.url.endsWith("/gallery.json") ? new Response("ServiceUnavailable", { status: 503 }) : r2.fetcher(request));
-  const response = await galleryRotate(json({ id: photo.id, degrees: 90 }), context(), { ...options, fetcher: unavailable, sleep: async () => {} });
-  assert.equal(response.status, 503);
-  assert.equal(r2.list("production").photos[0].file, photo.file, "nothing was saved");
-  assert.deepEqual([...r2.objects.keys()].filter((key) => key.includes("/photos/")), [`production/${photo.file}`], "the unsaved rotation's file was removed");
+  // Every list save loses its connection before R2 answers, so any of them may still commit after the re-read.
+  const dropped = async (request) => { if (request.method === "PUT" && request.url.endsWith("/gallery.json")) throw new TypeError("network connection lost"); return r2.fetcher(request); };
+  const response = await galleryRotate(json({ id: photo.id, degrees: 90 }), context(), { ...options, fetcher: dropped, sleep: async () => {} });
+  assert.equal(response.status, 502);
+  assert.equal(r2.list("production").photos[0].file, photo.file);
+  const files = [...r2.objects.keys()].filter((key) => key.includes("/photos/"));
+  assert.equal(files.length, 2, "the rotated file is kept, in case a dropped save commits later");
+  assert.ok(files.includes(`production/${photo.file}`));
 });
 
 test("a rotation whose save committed but answered 503 keeps its new file when the re-read is then refused", async () => {

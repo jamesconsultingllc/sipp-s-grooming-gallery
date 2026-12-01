@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Tags, Trash2, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -58,6 +58,13 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   }, [busy, editing]);
   // A closing dialog returns focus to the button that opened it, set explicitly because some browsers (Safari) don't
   // focus a clicked button; if the selection bar is gone, focus goes to the list.
+  // Removing every photo unmounts this component (the list hides it when empty) while focus may be inside it; layout
+  // cleanup runs before it leaves the page, so focus can still be handed to the list.
+  const toolbar = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), focusLost = useRef(onFocusLost);
+  focusLost.current = onFocusLost;
+  useLayoutEffect(() => () => {
+    if ([toolbar.current, bar.current].some(element => element?.contains(document.activeElement))) focusLost.current?.();
+  }, []);
   const closeFocus = (event: Event) => {
     event.preventDefault();
     if (chosen.length && opener.current?.isConnected) opener.current.focus(); else onFocusLost?.();
@@ -82,7 +89,9 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   };
   const removeSelected = async () => {
     const count = chosen.length;
-    if (await run("gallery-bulk-delete", ids => ({ ids }))) { onSelect(new Set()); done(`Removed ${plural(count, "photo")} from the gallery.`); }
+    if (await run("gallery-bulk-delete", ids => ({ ids }))) {
+      onSelect(new Set()); done(`Removed ${plural(count, "photo")} from the gallery.`);
+    }
   };
   // The page notice sits above the photos, which may be scrolled out of view, so confirm with a toast too.
   const done = (message: string) => { onDone(message); toast.success(message); };
@@ -93,14 +102,14 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   };
 
   return <>
-    <div className="flex flex-wrap items-center gap-3 mb-5">
+    <div ref={toolbar} className="flex flex-wrap items-center gap-3 mb-5">
       <label className="flex items-center gap-2 text-sm cursor-pointer min-h-10">
         <Checkbox checked={allShown} disabled={!shown.length || busy} onCheckedChange={value => toggleAll(value === true)} aria-label={`Select all ${plural(shown.length, "shown photo")}`} />
         Select all shown
       </label>
       {!chosen.length && <p className="text-sm text-muted-foreground">Or tick photos to change several at once.</p>}
     </div>
-    {chosen.length > 0 && <div role="region" aria-label="Selected photos" className="fixed inset-x-0 bottom-0 z-40 border-t border-primary bg-background/95 backdrop-blur shadow-[0_-8px_24px_rgba(0,0,0,0.5)] pb-[env(safe-area-inset-bottom)]">
+    {chosen.length > 0 && <div ref={bar} role="region" aria-label="Selected photos" className="fixed inset-x-0 bottom-0 z-40 border-t border-primary bg-background/95 backdrop-blur shadow-[0_-8px_24px_rgba(0,0,0,0.5)] pb-[env(safe-area-inset-bottom)]">
       <div className="container mx-auto max-w-5xl flex flex-wrap items-center gap-2 px-4 py-3">
         <p className="text-sm font-medium mr-auto" aria-live="polite">{chosen.length} selected</p>
         <Button size="sm" variant="outline" disabled={busy} onClick={e => { opener.current = e.currentTarget; setAdd([]); setRemove([]); setError(""); setEditing(true); }}><Tags aria-hidden="true" />Change categories</Button>

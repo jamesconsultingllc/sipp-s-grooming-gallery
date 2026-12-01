@@ -552,6 +552,36 @@ test("closing or cancelling a dialog returns focus to the button that opened it,
   await waitFor(() => expect(screen.getByRole("button", { name: /^Remove 1/ })).toHaveFocus());
 });
 
+test("keyboard focus moves to the list when its card or the selection bar leaves the page", async () => {
+  const other = { ...photo, id: "33333333-3333-4333-8333-333333333333", file: "photos/c.jpg", alt: "Kids cut", categories: ["Kids"] };
+  let list = [photo, other];
+  handler = (url, init) => {
+    if (url.endsWith("gallery.json")) return json({ version: 1, photos: list });
+    if (url.endsWith("gallery-edit")) {
+      const body = JSON.parse(String(init?.body));
+      list = list.map(p => p.id === body.id ? { ...p, alt: body.alt, categories: body.categories } : p);
+      return json({ photo: list.find(p => p.id === body.id), environment: "preview" });
+    }
+    if (url.endsWith("gallery-bulk-delete")) { list = []; return json({ ids: [photo.id, other.id], environment: "preview" }); }
+  };
+  view(<Admin />);
+  fireEvent.change(await screen.findByLabelText("Filter published photos by category"), { target: { value: "Kids" } });
+  fireEvent.click(await screen.findByLabelText("Edit Sharp fade"));
+  fireEvent.click(screen.getByLabelText("Kids for Sharp fade")); // no longer matches the Kids filter once saved
+  const save = screen.getByLabelText("Save changes to Sharp fade");
+  save.focus(); fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByLabelText("Edit Sharp fade")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("heading", { name: /Published photos/ })).toHaveFocus());
+
+  fireEvent.change(screen.getByLabelText("Filter published photos by category"), { target: { value: "All" } });
+  fireEvent.click(await screen.findByLabelText("Select all 2 shown photos"));
+  fireEvent.click(screen.getByRole("button", { name: /^Remove 2/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove 2 photos" }));
+  dropFocus();
+  expect(await screen.findByText("No uploaded photos yet.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("heading", { name: /Published photos/ })).toHaveFocus());
+});
+
 test("an expired session shows a notice above the tools instead of discarding work in progress", async () => {
   let signedIn = true;
   handler = url => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pencil, RotateCcw, RotateCw, Trash2, Crop } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -9,13 +9,18 @@ import { cropEnabled, detailsSchema, galleryKey, photoSchema, photoUrl, type Gal
 import { galleryRequest } from "@/lib/gallery-uploads";
 import PhotoDetails from "./PhotoDetails";
 import CropEditor from "./CropEditor";
-export default function PublishedPhoto({ photo, categories, onAdd, onError, onRemoved, onEditing, checked = false, onSelect }: { photo: GalleryPhoto; categories: string[]; onAdd: (name: string) => void; onError: (error: unknown) => void; onRemoved: () => void; onEditing?: (id: string, editing: boolean) => void; checked?: boolean; onSelect?: (checked: boolean) => void }) {
+export default function PublishedPhoto({ photo, categories, onAdd, onError, onRemoved, onEditing, onFocusLost, checked = false, onSelect }: { photo: GalleryPhoto; categories: string[]; onAdd: (name: string) => void; onError: (error: unknown) => void; onRemoved: () => void; onEditing?: (id: string, editing: boolean) => void; onFocusLost?: () => void; checked?: boolean; onSelect?: (checked: boolean) => void }) {
   const client = useQueryClient();
   const [editing, setEditing] = useState(false), [confirm, setConfirm] = useState(false), [cropping, setCropping] = useState(false);
   const [alt, setAlt] = useState(photo.alt), [selected, setSelected] = useState(photo.categories);
   // What the editor started from, so the API can refuse to overwrite details changed elsewhere meanwhile.
   const [original, setOriginal] = useState({ alt: photo.alt, categories: photo.categories });
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [error, setError] = useState("");
+  // If this card leaves the list while it has keyboard focus (e.g. a saved edit no longer matches the filter, or the
+  // photo was removed elsewhere), hand focus to the list. Layout cleanup runs before the card leaves the page.
+  const card = useRef<HTMLElement>(null), focusLost = useRef(onFocusLost);
+  focusLost.current = onFocusLost;
+  useLayoutEffect(() => () => { if (card.current?.contains(document.activeElement)) focusLost.current?.(); }, []);
   // Tells the list which photos have an open editor, so it keeps them shown and their unsaved edits aren't lost.
   useEffect(() => { if (!onEditing) return; onEditing(photo.id, editing); return () => onEditing(photo.id, false); }, [photo.id, editing, onEditing]);
   // Keyboard focus: the editor's description gets it on opening and the Edit button on closing. A button that starts a
@@ -41,7 +46,7 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
     finally { setBusy(false); void client.invalidateQueries({ queryKey: galleryKey }); }
   };
   const tool = (label: string, icon: React.ReactNode, action: () => void, destructive = false, ref?: React.Ref<HTMLButtonElement>) => <Tooltip><TooltipTrigger asChild><Button ref={ref} variant="ghost" size="icon" aria-label={label} disabled={busy} onClick={e => { returnFocus.current = e.currentTarget; action(); }} className={destructive ? "text-destructive" : "text-primary"}>{icon}</Button></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
-  return <article className={`border bg-card rounded-md overflow-hidden min-w-0 ${checked ? "border-primary ring-2 ring-primary" : "border-border"}`}>
+  return <article ref={card} className={`border bg-card rounded-md overflow-hidden min-w-0 ${checked ? "border-primary ring-2 ring-primary" : "border-border"}`}>
     <div className="relative">
       <img src={photoUrl(photo)} alt={photo.alt} width={photo.width} height={photo.height} className="w-full aspect-[4/3] object-cover" loading="lazy" />
       {onSelect && <label className="absolute top-2 left-2 flex h-10 w-10 items-center justify-center rounded-md bg-background/80 backdrop-blur cursor-pointer">

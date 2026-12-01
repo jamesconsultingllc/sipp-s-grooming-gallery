@@ -26,6 +26,13 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => "blob:preview"); URL.revokeObjectURL = vi.fn();
 });
 const view = (ui: JSX.Element) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><MemoryRouter>{ui}</MemoryRouter></TooltipProvider></QueryClientProvider>);
+/** Browsers drop focus from a button once it's disabled; jsdom keeps it there, so tests do it by hand. */
+const dropFocus = () => {
+  const element = document.activeElement as HTMLElement | null;
+  if (!element || element === document.body) return;
+  const disabled = element.hasAttribute("disabled");
+  element.removeAttribute("disabled"); element.blur(); if (disabled) element.setAttribute("disabled", "");
+};
 const calls = (path: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith(path));
 
 test("non-admins see sign in instead of tools", async () => {
@@ -410,7 +417,7 @@ test("keyboard focus follows the editor, comes back after a change, and lands on
   const rotate = screen.getByLabelText("Rotate Sharp fade right");
   rotate.focus();
   fireEvent.click(rotate);
-  rotate.blur(); // browsers drop focus from a button once it's disabled
+  dropFocus();
   expect(await screen.findByText("Rotated")).toBeInTheDocument();
   await waitFor(() => expect(screen.getByLabelText("Rotate Sharp fade right")).toHaveFocus());
   fireEvent.click(screen.getByLabelText("Remove Sharp fade"));
@@ -465,6 +472,62 @@ test("keyboard focus moves to the list when the selection bar closes", async () 
   await waitFor(() => expect(calls("gallery-bulk-delete")).toHaveLength(1));
   await waitFor(() => expect(screen.queryByRole("region", { name: "Selected photos" })).not.toBeInTheDocument());
   await waitFor(() => expect(screen.getByRole("heading", { name: /Published photos/ })).toHaveFocus());
+});
+
+test("a photo removed while uploading can be published again with Retry", async () => {
+  let attempts = 0;
+  handler = (url, init) => {
+    if (!url.endsWith("gallery-upload")) return undefined;
+    if (++attempts === 1) return json({ error: "This photo was removed from the gallery while it was uploading. Add it again to republish it." }, 410);
+    return json({ photo: { ...photo, id: (init?.headers as Record<string, string>)["x-gallery-upload-id"] }, environment: "preview" });
+  };
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" })] } });
+  fireEvent.change(screen.getByLabelText("Description for one.jpg"), { target: { value: "First" } });
+  fireEvent.click(screen.getByLabelText("Fades for one.jpg"));
+  fireEvent.click(screen.getByRole("button", { name: "Upload 1 photo" }));
+  expect(await screen.findByText(/Retry to publish it again/)).toBeInTheDocument();
+  const retry = await screen.findByRole("button", { name: "Retry failed uploads" });
+  await waitFor(() => expect(retry).not.toBeDisabled());
+  fireEvent.click(retry);
+  expect(await screen.findByText("Uploaded 1 photo. It's now in Published photos below.")).toBeInTheDocument();
+  const ids = calls("gallery-upload").map(([, init]) => (init?.headers as Record<string, string>)["x-gallery-upload-id"]);
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
+test("keyboard focus comes back after uploads, renames and a failed bulk removal", async () => {
+  handler = (url, init) => {
+    if (url.endsWith("gallery-upload")) return json({ photo: { ...photo, id: (init?.headers as Record<string, string>)["x-gallery-upload-id"] }, environment: "preview" });
+    if (url.endsWith("gallery-rename-category")) return json({ changed: 1, category: "Children", environment: "preview" });
+    if (url.endsWith("gallery-bulk-delete")) return json({ error: "The photo storage didn't respond. Please try again." }, 502);
+  };
+  view(<Admin />);
+  await screen.findByLabelText("Edit Sharp fade");
+  expect(document.body).toHaveFocus(); // loading the page moves nothing
+  fireEvent.change(screen.getByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" })] } });
+  fireEvent.change(screen.getByLabelText("Description for one.jpg"), { target: { value: "First" } });
+  fireEvent.click(screen.getByLabelText("Fades for one.jpg"));
+  const upload = screen.getByRole("button", { name: "Upload 1 photo" });
+  upload.focus(); fireEvent.click(upload); dropFocus();
+  await screen.findByText("Uploaded 1 photo. It's now in Published photos below.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Choose photos" })).toHaveFocus());
+
+  fireEvent.change(screen.getByLabelText("Category to rename"), { target: { value: "Kids" } });
+  fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "Children" } });
+  const rename = screen.getByRole("button", { name: "Rename" });
+  rename.focus(); fireEvent.click(rename); dropFocus();
+  await screen.findByText(/Renamed Kids to Children/);
+  await waitFor(() => expect(screen.getByLabelText("Category to rename")).toHaveFocus());
+
+  fireEvent.click(screen.getByLabelText("Select Sharp fade"));
+  const remove = screen.getByRole("button", { name: /^Remove 1/ });
+  remove.focus(); fireEvent.click(remove);
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove 1 photo" }));
+  dropFocus();
+  expect(await screen.findByText("The photo storage didn't respond. Please try again.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Remove 1/ })).toHaveFocus());
 });
 
 test("an expired session shows a notice above the tools instead of discarding work in progress", async () => {

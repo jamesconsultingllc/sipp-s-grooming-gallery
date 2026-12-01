@@ -45,6 +45,17 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
     barShown.current = false;
     if (!document.activeElement || document.activeElement === document.body) onFocusLost?.();
   }, [chosen.length, busy, onFocusLost]);
+  // Buttons are disabled while a change runs, which drops focus to the page. Afterwards it goes back to the button that
+  // opened the dialog (or Apply, if the categories dialog is still open after a failure); a closed bar is handled above.
+  const opener = useRef<HTMLElement | null>(null), apply = useRef<HTMLButtonElement>(null), ran = useRef(false);
+  useEffect(() => {
+    if (busy) { ran.current = true; return; }
+    if (!ran.current) return;
+    ran.current = false;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const target = editing ? apply.current : opener.current;
+    if (target?.isConnected) target.focus();
+  }, [busy, editing]);
   const closeFocus = (event: Event) => { if (!chosen.length && onFocusLost) { event.preventDefault(); onFocusLost(); } };
   const allShown = shown.length > 0 && shown.every(p => selected.has(p.id));
   const used = categories.filter(c => chosen.some(p => p.categories.some(n => same(n, c))));
@@ -87,8 +98,8 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
     {chosen.length > 0 && <div role="region" aria-label="Selected photos" className="fixed inset-x-0 bottom-0 z-40 border-t border-primary bg-background/95 backdrop-blur shadow-[0_-8px_24px_rgba(0,0,0,0.5)] pb-[env(safe-area-inset-bottom)]">
       <div className="container mx-auto max-w-5xl flex flex-wrap items-center gap-2 px-4 py-3">
         <p className="text-sm font-medium mr-auto" aria-live="polite">{chosen.length} selected</p>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => { setAdd([]); setRemove([]); setError(""); setEditing(true); }}><Tags aria-hidden="true" />Change categories</Button>
-        <Button size="sm" variant="outline" className="text-destructive" disabled={busy} onClick={() => { setError(""); setConfirm(true); }}><Trash2 aria-hidden="true" />Remove {chosen.length}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={e => { opener.current = e.currentTarget; setAdd([]); setRemove([]); setError(""); setEditing(true); }}><Tags aria-hidden="true" />Change categories</Button>
+        <Button size="sm" variant="outline" className="text-destructive" disabled={busy} onClick={e => { opener.current = e.currentTarget; setError(""); setConfirm(true); }}><Trash2 aria-hidden="true" />Remove {chosen.length}</Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onSelect(new Set())} aria-label="Clear selection"><X aria-hidden="true" />Clear</Button>
         {error && !editing && <p role="alert" className="basis-full text-sm text-destructive">{error}</p>}
       </div>
@@ -114,7 +125,7 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
         </div>
         <DialogFooter className="gap-2">
           <Button variant="outline" disabled={busy} onClick={() => setEditing(false)}>Cancel</Button>
-          <Button disabled={busy || (!add.length && !remove.length) || empty.length > 0 || tooMany.length > 0} onClick={() => { void applyCategories(); }}>{busy ? "Saving…" : `Apply to ${plural(chosen.length, "photo")}`}</Button>
+          <Button ref={apply} disabled={busy || (!add.length && !remove.length) || empty.length > 0 || tooMany.length > 0} onClick={() => { void applyCategories(); }}>{busy ? "Saving…" : `Apply to ${plural(chosen.length, "photo")}`}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -42,6 +42,8 @@ export async function makeThumbnail(file: File): Promise<Blob> {
     return await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("No preview")), "image/jpeg", 0.7));
   } finally { bitmap.close(); }
 }
+/** An error the API answered with; `status` is its HTTP status. */
+export class GalleryRequestError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 export async function galleryRequest(path: string, body: unknown, headers?: HeadersInit) {
   const response = await fetch(`/api/${path}`, {
     method: "POST", redirect: "manual", credentials: "same-origin",
@@ -50,7 +52,7 @@ export async function galleryRequest(path: string, body: unknown, headers?: Head
   });
   checkSession(response);
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : response.status === 413 ? "This photo is too large." : "The change could not be completed. Please try again.");
+  if (!response.ok) throw new GalleryRequestError(typeof data?.error === "string" ? data.error : response.status === 413 ? "This photo is too large." : "The change could not be completed. Please try again.", response.status);
   if (data?.environment !== environment) throw new Error("The server returned a different gallery environment. Refresh before making more changes.");
   return data;
 }

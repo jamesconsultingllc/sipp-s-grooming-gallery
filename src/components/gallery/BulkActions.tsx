@@ -74,18 +74,23 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   const empty = chosen.filter(p => !previewCategories(p, add, remove).length);
   const tooMany = chosen.filter(p => previewCategories(p, add, remove).length > 5);
 
+  /** Sends the selection in batches; returns each batch's response, or null if one failed. */
   const run = async (path: string, body: (ids: string[]) => object) => {
     setBusy(true); setError("");
-    const ids = chosen.map(p => p.id);
+    const ids = chosen.map(p => p.id), results: { changed?: number }[] = [];
     try {
-      for (let i = 0; i < ids.length; i += BATCH) await galleryRequest(path, body(ids.slice(i, i + BATCH)));
-      return true;
-    } catch (e) { setError(e instanceof Error ? e.message : "The change could not be completed."); onError(e); return false; }
+      for (let i = 0; i < ids.length; i += BATCH) results.push(await galleryRequest(path, body(ids.slice(i, i + BATCH))));
+      return results;
+    } catch (e) { setError(e instanceof Error ? e.message : "The change could not be completed."); onError(e); return null; }
     finally { setBusy(false); await client.invalidateQueries({ queryKey: galleryKey }); }
   };
   const applyCategories = async () => {
-    const count = chosen.length;
-    if (await run("gallery-bulk-categories", ids => ({ ids, add, remove }))) { setEditing(false); done(`Updated categories on ${plural(count, "photo")}.`); }
+    const results = await run("gallery-bulk-categories", ids => ({ ids, add, remove }));
+    if (!results) return;
+    setEditing(false);
+    // Report what the server changed: a category renamed or removed meanwhile (e.g. in another tab) can leave less to do.
+    const changed = results.reduce((sum, result) => sum + (typeof result.changed === "number" ? result.changed : 0), 0);
+    done(changed ? `Updated categories on ${plural(changed, "photo")}.` : "No photos needed changes; their categories may have changed meanwhile. The list has been refreshed.");
   };
   const removeSelected = async () => {
     const count = chosen.length;

@@ -254,6 +254,18 @@ test("adding a category clears it from the removal list", async () => {
   expect(body("gallery-bulk-categories")).toEqual({ ids: [photo.id], add: ["Kids", "Design"], remove: [] });
 });
 
+test("a bulk category change reports what the server changed, not just what was selected", async () => {
+  // E.g. the category was renamed in another tab, so removing it changed nothing.
+  handler = twoPhotos(url => url.endsWith("gallery-bulk-categories") ? json({ changed: 0, environment: "preview" }) : undefined);
+  view(<Admin />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Sharp fade" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change categories" }));
+  fireEvent.click(await screen.findByLabelText("Remove Kids from selected photos"));
+  fireEvent.click(screen.getByRole("button", { name: "Apply to 1 photo" }));
+  expect(await screen.findAllByText(/No photos needed changes/)).not.toHaveLength(0);
+  expect(screen.queryByText("Updated categories on 1 photo.")).not.toBeInTheDocument();
+});
+
 test("a storage error loading the list is not treated as an expired session", async () => {
   handler = url => url.endsWith("gallery.json") ? new Response("Forbidden", { status: 403 }) : undefined;
   view(<Admin />);

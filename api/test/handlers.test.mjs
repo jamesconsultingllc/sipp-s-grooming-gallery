@@ -407,6 +407,23 @@ test("a rotation sent for an outdated version of the photo is refused instead of
   assert.deepEqual([saved.width, saved.height], [20, 30], "rotated once, not twice");
 });
 
+test("a rotation still lists its file when R2 stored it but answered 503, so the retry got 412", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;
+  let throttled = false;
+  const storedThen503 = async (request) => {
+    const response = await r2.fetcher(request);
+    if (!throttled && request.method === "PUT" && request.url.includes("/photos/")) { throttled = true; return new Response("SlowDown", { status: 503 }); }
+    return response;
+  };
+  const response = await galleryRotate(json({ id: photo.id, degrees: 90, file: photo.file }), context(), { ...options, fetcher: storedThen503, sleep: async () => {} });
+  assert.equal(response.status, 200, JSON.stringify(response.jsonBody));
+  const [saved] = r2.list("production").photos;
+  assert.notEqual(saved.file, photo.file);
+  assert.ok(r2.objects.has(`production/${saved.file}`), "the stored rotation is the listed file");
+  assert.deepEqual([...r2.objects.keys()].filter((key) => key.includes("/photos/")), [`production/${saved.file}`], "nothing left unlisted");
+});
+
 test("two rotations at once can't silently lose one", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

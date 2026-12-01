@@ -118,15 +118,18 @@ export function createR2(config, prefix, fetcher = fetch, { sleep = pause } = {}
     },
 
     async putPhoto(file, content, contentType) {
-      let response;
+      let response, throttled = false;
       for (let attempt = 0; attempt < 5; attempt++) {
         response = await send(file, {
           method: "PUT",
           body: content,
           headers: { "Content-Type": contentType, "Cache-Control": PHOTO_CACHE, "If-None-Match": "*" },
         });
+        // Safe to repeat: the write is create-only, so a retry after a committed attempt gets 412. That 412 means our
+        // own earlier attempt stored this file (callers write a new name each time, or share it on purpose), so it's done.
+        if (throttled && response.status === 412) return;
         if (!THROTTLED.has(response.status)) break;
-        // Safe to repeat: the write is create-only, so a retry after a committed attempt gets 412.
+        throttled = true;
         await sleep(backoff(response, attempt));
       }
       if (!response.ok) throw await fail(response, `saving ${file}`);

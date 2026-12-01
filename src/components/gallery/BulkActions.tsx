@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Tags, Trash2, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -37,8 +37,13 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   useEffect(() => { if (!chosen.length && !busy) { setEditing(false); setConfirm(false); } }, [chosen.length, busy]);
   // The selection bar (and the button that opened a dialog) disappears once nothing is selected, e.g. after Clear or a
   // removal, which drops keyboard focus to the page; hand it to the list instead.
+  // Only after a bar was actually shown, so loading the page never moves focus.
+  const barShown = useRef(false);
   useEffect(() => {
-    if (!chosen.length && !busy && (!document.activeElement || document.activeElement === document.body)) onFocusLost?.();
+    if (chosen.length) { barShown.current = true; return; }
+    if (busy || !barShown.current) return;
+    barShown.current = false;
+    if (!document.activeElement || document.activeElement === document.body) onFocusLost?.();
   }, [chosen.length, busy, onFocusLost]);
   const closeFocus = (event: Event) => { if (!chosen.length && onFocusLost) { event.preventDefault(); onFocusLost(); } };
   const allShown = shown.length > 0 && shown.every(p => selected.has(p.id));

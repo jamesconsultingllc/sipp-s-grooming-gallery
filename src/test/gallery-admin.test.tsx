@@ -453,6 +453,8 @@ test("keyboard focus moves to the list when the selection bar closes", async () 
   handler = url => url.endsWith("gallery-bulk-delete") ? json({ ids: [photo.id], environment: "preview" }) : undefined;
   view(<Admin />);
   fireEvent.click(await screen.findByLabelText("Select Sharp fade"));
+  // Loading the page doesn't move focus; only closing a bar that was shown does.
+  expect(screen.getByRole("heading", { name: /Published photos/ })).not.toHaveFocus();
   const clear = screen.getByRole("button", { name: "Clear selection" });
   clear.focus();
   fireEvent.click(clear);

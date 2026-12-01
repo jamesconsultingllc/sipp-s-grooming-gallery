@@ -41,6 +41,18 @@ function AdminTools({ expire }: { expire: () => void }) {
   const activeFilter = categories.find(c => c.toLowerCase() === filter.toLowerCase()) ?? allCategories;
   // Forget a filter whose category is gone, so it can't silently reapply if the name is used again later.
   useEffect(() => { if (gallery.isSuccess && activeFilter === allCategories && filter !== allCategories) setFilter(allCategories); }, [gallery.isSuccess, activeFilter, filter]);
+  // A category added in this session stays in the list after its last photo is removed, so also drop back to All once a
+  // filter that matched photos matches none, instead of hiding the remaining photos. (A rename's new name starts with no
+  // matches until the list refreshes, so that doesn't count.)
+  const matching = photos.some(p => matchesCategory(p, activeFilter));
+  const filterMatched = useRef({ filter: activeFilter, matched: matching });
+  useEffect(() => {
+    if (!gallery.isSuccess) return;
+    const seen = filterMatched.current;
+    if (seen.filter !== activeFilter) { filterMatched.current = { filter: activeFilter, matched: matching }; return; }
+    if (seen.matched && !matching && activeFilter !== allCategories) { setFilter(allCategories); return; }
+    if (matching) seen.matched = true;
+  }, [gallery.isSuccess, activeFilter, matching]);
   // Drop selected photos that were removed elsewhere, so bulk actions only count and send photos that exist.
   useEffect(() => {
     const current = gallery.data;

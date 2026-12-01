@@ -349,6 +349,27 @@ test("a bulk removal that fails partway still drops the photos it removed and ke
   expect(screen.getByRole("region", { name: "Selected photos" })).toHaveTextContent("1 selected");
 });
 
+test("removing the last photo in a locally added category resets the filter so the rest stay visible", async () => {
+  const mohawk = { ...photo, id: "44444444-4444-4444-8444-444444444444", file: "photos/m.jpg", alt: "Mohawk cut", categories: ["Mohawk"] };
+  let list = [photo, mohawk];
+  handler = url => {
+    if (url.endsWith("gallery.json")) return json({ version: 1, photos: list });
+    if (url.endsWith("gallery-delete")) { list = [photo]; return json({ id: mohawk.id, environment: "preview" }); }
+  };
+  view(<Admin />);
+  await screen.findByLabelText("Edit Mohawk cut");
+  // Adding it in a draft keeps "Mohawk" in this session's category list even after no photo uses it.
+  fireEvent.change(screen.getByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" })] } });
+  fireEvent.change(screen.getByLabelText("New category for one.jpg"), { target: { value: "Mohawk" } });
+  fireEvent.click(screen.getByLabelText("Add category for one.jpg"));
+  fireEvent.change(screen.getByLabelText("Filter published photos by category"), { target: { value: "Mohawk" } });
+  expect(screen.queryByLabelText("Edit Sharp fade")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Remove Mohawk cut"));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove it" }));
+  await waitFor(() => expect(screen.getByLabelText("Filter published photos by category")).toHaveValue("All"));
+  expect(await screen.findByLabelText("Edit Sharp fade")).toBeInTheDocument();
+});
+
 test("a storage error loading the list is not treated as an expired session", async () => {
   handler = url => url.endsWith("gallery.json") ? new Response("Forbidden", { status: 403 }) : undefined;
   view(<Admin />);

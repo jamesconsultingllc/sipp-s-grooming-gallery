@@ -54,11 +54,18 @@ export async function galleryRequest(path: string, body: unknown, headers?: Head
   if (data?.environment !== environment) throw new Error("The server returned a different gallery environment. Refresh before making more changes.");
   return data;
 }
+let lastRevision = 0;
+/** Grows with every upload attempt, so the API keeps the newest attempt's details if an older one finishes late. */
+export function nextUploadRevision() {
+  lastRevision = Math.max(Date.now(), lastRevision + 1);
+  return lastRevision;
+}
 /** `uploadId` must stay the same across retries of one photo, so the API can't list it twice. */
 export async function uploadPhoto(file: File, alt: string, categories: string[], uploadId?: string): Promise<GalleryPhoto> {
   const details = detailsSchema.parse({ alt, categories });
   const blob = await prepareImage(file);
-  const data = await galleryRequest("gallery-upload", blob, { "Content-Type": "image/jpeg", ...(uploadId ? { "x-gallery-upload-id": uploadId } : {}), "x-gallery-alt": encodeURIComponent(details.alt), "x-gallery-categories": encodeURIComponent(JSON.stringify(details.categories)) });
+  const attempt = uploadId ? { "x-gallery-upload-id": uploadId, "x-gallery-upload-revision": String(nextUploadRevision()) } : {};
+  const data = await galleryRequest("gallery-upload", blob, { "Content-Type": "image/jpeg", ...attempt, "x-gallery-alt": encodeURIComponent(details.alt), "x-gallery-categories": encodeURIComponent(JSON.stringify(details.categories)) });
   return photoSchema.parse(data.photo);
 }
 export async function runUploadQueue<T>(items: T[], task: (item: T) => Promise<void>) {

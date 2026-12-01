@@ -71,43 +71,44 @@ export function createR2(config, prefix, fetcher = fetch, { sleep = pause } = {}
       // A 503 can arrive after R2 committed the write. If the next read returns exactly what we wrote, it did:
       // return that outcome instead of applying the change twice (which could report a false conflict or 404).
       let uncertain = null;
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const { manifest, etag } = await readList();
-        if (uncertain && JSON.stringify(manifest, null, 2) + "\n" === uncertain.body) return uncertain.outcome;
-        let outcome;
-        try {
-          outcome = change(manifest);
-        } catch (error) {
-          // After an uncertain save, a failure here doesn't prove that save didn't happen.
-          if (uncertain) error.uncertain = true;
-          throw error;
-        }
-        const next = outcome?.manifest ?? outcome;
-        const body = `${JSON.stringify(next, null, 2)}\n`;
-        const response = await send(listKey, {
-          method: "PUT",
-          body,
-          headers: {
-            "Content-Type": "application/json",
-            "Cache-Control": LIST_CACHE,
-            ...(etag ? { "If-Match": etag } : { "If-None-Match": "*" }),
-          },
-        });
-        if (response.ok) return outcome;
-        if (response.status >= 500) uncertain = { body, outcome };
-        if (THROTTLED.has(response.status)) {
-          // Several uploads at once all save this one list, which R2 throttles. Back off, then re-read and retry.
-          await sleep(backoff(response, attempt));
-          continue;
-        }
-        if (response.status !== 412) throw await fail(response, "saving the gallery list");
-        // Someone else saved first; retry against their version.
-        await sleep(50 * (attempt + 1) + Math.random() * 50);
+      try {
+        return await attempts();
+      } catch (error) {
+        // After an uncertain save, no later failure (a re-read or re-save rejected, the change refusing the
+        // re-read list, retries running out) proves that save didn't happen, so callers must not clean up.
+        if (uncertain && error && typeof error === "object") error.uncertain = true;
+        throw error;
       }
-      const busy = new GalleryError(503, "The gallery is busy. Please try again.");
-      // One of the attempts may still have been saved, so callers must not clean up as if nothing was.
-      if (uncertain) busy.uncertain = true;
-      throw busy;
+
+      async function attempts() {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const { manifest, etag } = await readList();
+          if (uncertain && JSON.stringify(manifest, null, 2) + "\n" === uncertain.body) return uncertain.outcome;
+          const outcome = change(manifest);
+          const next = outcome?.manifest ?? outcome;
+          const body = `${JSON.stringify(next, null, 2)}\n`;
+          const response = await send(listKey, {
+            method: "PUT",
+            body,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": LIST_CACHE,
+              ...(etag ? { "If-Match": etag } : { "If-None-Match": "*" }),
+            },
+          });
+          if (response.ok) return outcome;
+          if (response.status >= 500) uncertain = { body, outcome };
+          if (THROTTLED.has(response.status)) {
+            // Several uploads at once all save this one list, which R2 throttles. Back off, then re-read and retry.
+            await sleep(backoff(response, attempt));
+            continue;
+          }
+          if (response.status !== 412) throw await fail(response, "saving the gallery list");
+          // Someone else saved first; retry against their version.
+          await sleep(50 * (attempt + 1) + Math.random() * 50);
+        }
+        throw new GalleryError(503, "The gallery is busy. Please try again.");
+      }
     },
 
     async getPhoto(file) {

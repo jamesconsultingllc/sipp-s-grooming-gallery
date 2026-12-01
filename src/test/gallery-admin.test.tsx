@@ -173,6 +173,11 @@ test("retries only failed photos and preserves server error messages", async () 
   const ids = calls("gallery-upload").map(([, init]) => (init?.headers as Record<string, string>)["x-gallery-upload-id"]);
   expect(ids[2]).toBe(ids.find((_, i) => decodeURIComponent((calls("gallery-upload")[i][1]?.headers as Record<string, string>)["x-gallery-alt"]) === "Second"));
   expect(new Set(ids).size).toBe(2);
+  // Each attempt carries a higher revision, so the API keeps the retry's details if the first attempt lands late.
+  const revisions = calls("gallery-upload").map(([, init]) => Number((init?.headers as Record<string, string>)["x-gallery-upload-revision"]));
+  const first = ids.findIndex(id => id === ids[2]);
+  expect(first).toBeLessThan(2);
+  expect(revisions[2]).toBeGreaterThan(revisions[first]);
 });
 
 test.each([401, 403, 302])("expires the session for access response %s", async status => {
@@ -357,14 +362,20 @@ test("a failed change still refreshes the list, in case it was saved", async () 
 });
 
 test("only the exact /admin path renders the admin page", async () => {
-  window.history.pushState({}, "", "/ADMIN");
-  const { unmount } = render(<App />);
-  expect(await screen.findByRole("heading", { name: "404" })).toBeInTheDocument();
-  expect(screen.queryByRole("heading", { name: "Gallery Admin" })).not.toBeInTheDocument();
-  unmount();
-  window.history.pushState({}, "", "/admin");
-  render(<App />);
-  expect(await screen.findByRole("heading", { name: "Gallery Admin" })).toBeInTheDocument();
+  // Case and percent-encoded variants would reach the page outside Azure's /admin route rule.
+  for (const path of ["/ADMIN", "/%61dmin", "/adm%69n", "/admin%2F"]) {
+    window.history.pushState({}, "", path);
+    const { unmount } = render(<App />);
+    expect(await screen.findByRole("heading", { name: "404" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Gallery Admin" })).not.toBeInTheDocument();
+    unmount();
+  }
+  for (const path of ["/admin", "/admin/"]) {
+    window.history.pushState({}, "", path);
+    const { unmount } = render(<App />);
+    expect(await screen.findByRole("heading", { name: "Gallery Admin" })).toBeInTheDocument();
+    unmount();
+  }
   window.history.pushState({}, "", "/");
 });
 

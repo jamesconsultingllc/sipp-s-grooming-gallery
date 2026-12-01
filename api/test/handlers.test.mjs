@@ -226,6 +226,48 @@ test("successive retries can keep revising the batch details", async () => {
   assert.equal(r2.list("production").photos[0].alt, "Third");
 });
 
+test("a retry that overlaps a still-running first attempt keeps its revised details, whichever finishes last", async () => {
+  for (const firstFinishesLast of [false, true]) {
+    const { r2, options } = setup();
+    const uploadId = "ce1f0c4a-1b2c-4d3e-8f90-0123456789ab";
+    const bytes = await jpeg();
+    const send = (alt, revision, fetcher) => galleryUpload(upload(Buffer.from(bytes), { alt, headers: { "x-gallery-upload-id": uploadId, "x-gallery-upload-revision": String(revision) } }), context(), { ...options, fetcher });
+    // The first attempt's list save is held until the retry has read the list (and, in the second run, has saved).
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const held = async (request) => { if (request.method === "PUT" && request.url.endsWith("/gallery.json")) await gate; return r2.fetcher(request); };
+    let readOnce = false;
+    const retryFetcher = async (request) => {
+      const response = await r2.fetcher(request);
+      if (!firstFinishesLast && !readOnce && request.method === "GET" && request.url.endsWith("/gallery.json")) {
+        readOnce = true;
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 50)); // the first attempt saves after this read
+      }
+      return response;
+    };
+    const first = send("Original", 1, held);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const retry = await send("Revised", 2, retryFetcher);
+    release();
+    assert.equal((await first).status, 200);
+    assert.equal(retry.status, 200, JSON.stringify(retry.jsonBody));
+    assert.equal(retry.jsonBody.photo.alt, "Revised", "the retry reports the details it saved");
+    const photos = r2.list("production").photos;
+    assert.equal(photos.length, 1);
+    assert.equal(photos[0].alt, "Revised", `first attempt finishing ${firstFinishesLast ? "last" : "first"} doesn't undo the retry`);
+  }
+});
+
+test("an upload attempt number must be a positive whole number", async () => {
+  const { options } = setup();
+  const bytes = await jpeg();
+  for (const revision of ["0", "-1", "1.5", "abc", "99999999999999999"]) {
+    const response = await galleryUpload(upload(Buffer.from(bytes), { headers: { "x-gallery-upload-id": "de1f0c4a-1b2c-4d3e-8f90-0123456789ab", "x-gallery-upload-revision": revision } }), context(), options);
+    assert.equal(response.status, 400, revision);
+  }
+});
+
 test("a late upload retry can't relist a photo removed meanwhile", async () => {
   const { r2, options } = setup();
   const uploadId = "9e1f0c4a-1b2c-4d3e-8f90-0123456789ab";
@@ -276,6 +318,45 @@ test("a rotation whose save committed but answered 503 keeps its new file", asyn
   assert.notEqual(saved.file, photo.file);
   assert.ok(r2.objects.has(`production/${saved.file}`), "the referenced file still exists");
   assert.ok(!r2.objects.has(`production/${photo.file}`), "the old file was cleaned up");
+});
+
+test("a rotation whose save committed but answered 503 keeps its new file when the re-read is then refused", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;
+  let stage = 0;
+  const fetcher = async (request) => {
+    const list = request.url.endsWith("/gallery.json");
+    if (stage === 0 && list && request.method === "PUT") { stage = 1; await r2.fetcher(request); return new Response("ServiceUnavailable", { status: 503 }); }
+    if (stage === 1 && list && request.method === "GET") { stage = 2; return new Response("AccessDenied", { status: 403 }); }
+    return r2.fetcher(request);
+  };
+  const response = await galleryRotate(json({ id: photo.id, degrees: 90 }), context(), { ...options, fetcher, sleep: async () => {} });
+  assert.equal(response.status, 502);
+  const [saved] = r2.list("production").photos;
+  assert.notEqual(saved.file, photo.file, "the rotation was saved");
+  assert.ok(r2.objects.has(`production/${saved.file}`), "the referenced file still exists");
+});
+
+test("an upload keeps its file when a list save answered 503 and the next save was rejected", async () => {
+  const { r2, options } = setup();
+  let stage = 0;
+  const fetcher = async (request) => {
+    const list = request.url.endsWith("/gallery.json");
+    if (stage === 0 && list && request.method === "PUT") { stage = 1; await r2.fetcher(request); return new Response("ServiceUnavailable", { status: 503 }); }
+    // Another change lands before the re-read, so the committed save isn't recognized, and the next save is refused.
+    if (stage === 1 && list && request.method === "GET") {
+      stage = 2;
+      const current = r2.list("production");
+      r2.objects.set("production/gallery.json", { ...r2.objects.get("production/gallery.json"), body: Buffer.from(JSON.stringify({ ...current, importedBuiltIns: true })), etag: '"changed"' });
+    }
+    if (stage === 2 && list && request.method === "PUT") return new Response("AccessDenied", { status: 403 });
+    return r2.fetcher(request);
+  };
+  const response = await galleryUpload(upload(await jpeg()), context(), { ...options, fetcher, sleep: async () => {} });
+  assert.equal(response.status, 502);
+  const [listed] = r2.list("production").photos;
+  assert.ok(listed, "the first save committed");
+  assert.ok(r2.objects.has(`production/${listed.file}`), "the listed photo keeps its file");
 });
 
 test("a removal whose save committed but answered 503 still reports success", async () => {

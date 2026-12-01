@@ -97,6 +97,34 @@ export function readUploadDetails(headers) {
   return { alt: normalizeDescription(alt), categories: normalizeCategories(categories) };
 }
 
+/** The attempt number the browser sends with an upload: a positive whole number, or null when it sent none. */
+export function uploadRevision(value) {
+  if (value === null || value === "") return null;
+  if (!/^[1-9][0-9]{0,15}$/.test(value) || !Number.isSafeInteger(Number(value))) throw new GalleryError(400, "That upload attempt isn't valid.");
+  return Number(value);
+}
+
+/**
+ * Applies an upload attempt to the photo an earlier attempt with the same upload ID already listed. The newest
+ * attempt's details win: an older attempt that finishes late changes nothing. Details applied this way are marked
+ * (uploadEditedAt), so an edit made under Published photos is never overwritten: that's reported as a conflict.
+ */
+function reviseUpload(list, entry, details, revision, now) {
+  if (revision !== null && revision <= (entry.uploadRevision ?? 0)) return list;
+  const same = entry.alt === details.alt && entry.categories.join("\n").toLowerCase() === details.categories.join("\n").toLowerCase();
+  if (!same && entry.updatedAt && entry.updatedAt !== entry.uploadEditedAt) {
+    throw new GalleryError(409, "This photo was already published and then edited, so these batch details weren't applied. Edit it under Published photos instead.");
+  }
+  if (same && revision === null) return list;
+  const edited = same ? list : editPhoto(list, entry.id, details, now);
+  return {
+    ...edited,
+    photos: edited.photos.map((p) => (p.id !== entry.id ? p : {
+      ...p, ...(same ? {} : { uploadEditedAt: now }), ...(revision === null ? {} : { uploadRevision: revision }),
+    })),
+  };
+}
+
 export const galleryUpload = adminAction("upload", async (request, r2) => {
   const contentType = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   if (!["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
@@ -104,27 +132,22 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
   }
   const details = readUploadDetails(request.headers);
   if (Number(request.headers.get("content-length")) > MAX_IMAGE_BYTES) throw new GalleryError(413, "The photo is larger than 10 MB.");
-  // The browser sends the same ID when it retries a photo, so a retry after a lost response can't add it twice.
+  // The browser sends the same ID when it retries a photo, so a retry after a lost response can't add it twice,
+  // and a revision that grows with every attempt, so an older attempt finishing late can't undo a newer one.
   const requestedId = request.headers.get("x-gallery-upload-id");
   const id = requestedId ? photoId(requestedId) : randomUUID();
+  const revision = uploadRevision(request.headers.get("x-gallery-upload-revision"));
   const image = await processImage(Buffer.from(await request.arrayBuffer()));
+  const now = new Date().toISOString();
+  // Attempts with the same ID may overlap, so whether the photo is already listed is decided inside each
+  // conditional save, never from an earlier read.
+  const revise = (list, entry) => reviseUpload(list, entry, details, revision, now);
 
-  const listed = (await r2.readList()).manifest.photos.find((entry) => entry.id === id);
-  if (listed) {
-    // An earlier attempt was saved; keep the image but apply the details sent now, which the owner may have
-    // revised in the batch. Edits applied by retries are marked (uploadEditedAt), so an edit made in the published
-    // list is never overwritten: that case is reported as a conflict instead of silently ignored.
-    const now = new Date().toISOString();
+  if ((await r2.readList()).manifest.photos.some((entry) => entry.id === id)) {
     const manifest = await r2.updateList((list) => {
       const entry = list.photos.find((p) => p.id === id);
       if (!entry) throw new GalleryError(409, "This photo changed while it was uploading. Refresh and try again.");
-      const same = entry.alt === details.alt && entry.categories.join("\n").toLowerCase() === details.categories.join("\n").toLowerCase();
-      if (same) return list;
-      if (entry.updatedAt && entry.updatedAt !== entry.uploadEditedAt) {
-        throw new GalleryError(409, "This photo was already published and then edited, so these batch details weren't applied. Edit it under Published photos instead.");
-      }
-      const edited = editPhoto(list, id, details, now);
-      return { ...edited, photos: edited.photos.map((p) => (p.id === id ? { ...p, uploadEditedAt: now } : p)) };
+      return revise(list, entry);
     });
     return { photo: manifest.photos.find((entry) => entry.id === id) };
   }
@@ -132,7 +155,8 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
   const file = `photos/${id}.${image.extension}`;
   const photo = {
     id, file, alt: details.alt, categories: details.categories,
-    width: image.width, height: image.height, uploadedAt: new Date().toISOString(),
+    width: image.width, height: image.height, uploadedAt: now,
+    ...(revision === null ? {} : { uploadRevision: revision }),
   };
   try {
     await r2.putPhoto(file, image.content, image.type);
@@ -141,7 +165,11 @@ export const galleryUpload = adminAction("upload", async (request, r2) => {
     if (error.status !== 412) throw error;
   }
   try {
-    const manifest = await r2.updateList((list) => addPhoto(list, photo));
+    const manifest = await r2.updateList((list) => {
+      // Another attempt listed it since the read above: apply these details to it like any retry.
+      const entry = list.photos.find((p) => p.id === id);
+      return entry ? revise(list, entry) : addPhoto(list, photo);
+    });
     return { photo: manifest.photos.find((entry) => entry.id === id) };
   } catch (error) {
     // Attempts that share an upload ID share this file, so another attempt may have listed it: only clean up

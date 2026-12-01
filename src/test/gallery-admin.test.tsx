@@ -266,6 +266,50 @@ test("a bulk category change reports what the server changed, not just what was 
   expect(screen.queryByText("Updated categories on 1 photo.")).not.toBeInTheDocument();
 });
 
+test("removed photos leave every view at once, even if the refresh after it fails", async () => {
+  let removed = false;
+  handler = twoPhotos(url => {
+    if (url.endsWith("gallery.json") && removed) return json({ error: "The gallery could not be loaded." }, 500);
+    if (url.endsWith("gallery-delete")) { removed = true; return json({ id: photo.id, environment: "preview" }); }
+    if (url.endsWith("gallery-bulk-delete")) return json({ ids: [second.id], environment: "preview" });
+  });
+  view(<Admin />);
+  fireEvent.click(await screen.findByLabelText("Remove Sharp fade"));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove it" }));
+  await waitFor(() => expect(screen.queryByLabelText("Remove Sharp fade")).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${second.alt}` }));
+  fireEvent.click(screen.getByRole("button", { name: /^Remove 1/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove 1 photo" }));
+  await waitFor(() => expect(screen.queryByLabelText(`Remove ${second.alt}`)).not.toBeInTheDocument());
+  expect(calls("gallery-delete")).toHaveLength(1);
+  expect(calls("gallery-bulk-delete")).toHaveLength(1);
+});
+
+test("bulk tools stay disabled until the list has refreshed after a change", async () => {
+  let release = () => {};
+  let applied = false;
+  handler = twoPhotos(url => {
+    if (url.endsWith("gallery-bulk-categories")) { applied = true; return json({ changed: 1, environment: "preview" }); }
+    return undefined;
+  });
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (applied && String(url).endsWith("gallery.json")) await new Promise<void>(resolve => { release = resolve; });
+    return base(url as string, init);
+  });
+  view(<Admin />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select Sharp fade" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change categories" }));
+  fireEvent.click(screen.getByLabelText("Design for selected photos"));
+  fireEvent.click(screen.getByRole("button", { name: "Apply to 1 photo" }));
+  await waitFor(() => expect(applied).toBe(true));
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  release();
+  await screen.findByText("Updated categories on 1 photo.");
+  expect(calls("gallery-bulk-categories")).toHaveLength(1);
+});
+
 test("a storage error loading the list is not treated as an expired session", async () => {
   handler = url => url.endsWith("gallery.json") ? new Response("Forbidden", { status: 403 }) : undefined;
   view(<Admin />);

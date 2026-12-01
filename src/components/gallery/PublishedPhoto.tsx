@@ -40,7 +40,12 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
         const updated = photoSchema.parse(result.photo);
         client.setQueryData<GalleryData>(galleryKey, previous => previous && { ...previous, photos: previous.photos.map(item => item.id === updated.id ? updated : item) });
       }
-      setMessage(success); if (path === "gallery-delete") onRemoved(); return true;
+      if (path === "gallery-delete") {
+        // Take it off every gallery view straight away, so it can't be changed or removed again before the refresh.
+        client.setQueryData<GalleryData>(galleryKey, previous => previous && { ...previous, photos: previous.photos.filter(item => item.id !== photo.id) });
+        onRemoved();
+      }
+      setMessage(success); return true;
     } catch (e) { setError(e instanceof Error ? e.message : "This photo could not be updated."); onError(e); return false; }
     // Refresh even after an error: the change may have been saved with only its response lost.
     finally { setBusy(false); void client.invalidateQueries({ queryKey: galleryKey }); }

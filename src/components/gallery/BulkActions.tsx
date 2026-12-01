@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { galleryKey, type GalleryPhoto } from "@/lib/gallery-photos";
+import { galleryKey, type GalleryData, type GalleryPhoto } from "@/lib/gallery-photos";
 import { galleryRequest } from "@/lib/gallery-uploads";
 import CategoryPicker from "./CategoryPicker";
 
@@ -60,10 +60,12 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   // focus a clicked button; if the selection bar is gone, focus goes to the list.
   // Removing every photo unmounts this component (the list hides it when empty) while focus may be inside it; layout
   // cleanup runs before it leaves the page, so focus can still be handed to the list.
-  const toolbar = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), focusLost = useRef(onFocusLost);
-  focusLost.current = onFocusLost;
+  // While a change runs its (disabled) button has already dropped focus to the page, so that case counts too.
+  const toolbar = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), focusLost = useRef(onFocusLost), working = useRef(busy);
+  focusLost.current = onFocusLost; working.current = busy;
   useLayoutEffect(() => () => {
-    if ([toolbar.current, bar.current].some(element => element?.contains(document.activeElement))) focusLost.current?.();
+    const dropped = !document.activeElement || document.activeElement === document.body;
+    if ((working.current && dropped) || [toolbar.current, bar.current].some(element => element?.contains(document.activeElement))) focusLost.current?.();
   }, []);
   const closeFocus = (event: Event) => {
     event.preventDefault();
@@ -77,12 +79,13 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   /** Sends the selection in batches; returns each batch's response, or null if one failed. */
   const run = async (path: string, body: (ids: string[]) => object) => {
     setBusy(true); setError("");
-    const ids = chosen.map(p => p.id), results: { changed?: number }[] = [];
+    const ids = chosen.map(p => p.id), results: { changed?: number; ids?: string[] }[] = [];
     try {
       for (let i = 0; i < ids.length; i += BATCH) results.push(await galleryRequest(path, body(ids.slice(i, i + BATCH))));
       return results;
     } catch (e) { setError(e instanceof Error ? e.message : "The change could not be completed."); onError(e); return null; }
-    finally { setBusy(false); await client.invalidateQueries({ queryKey: galleryKey }); }
+    // Stay busy until the list has refreshed, so the buttons can't resend the change for photos it already handled.
+    finally { await client.invalidateQueries({ queryKey: galleryKey }).catch(() => {}); setBusy(false); }
   };
   const applyCategories = async () => {
     const results = await run("gallery-bulk-categories", ids => ({ ids, add, remove }));
@@ -94,7 +97,11 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   };
   const removeSelected = async () => {
     const count = chosen.length;
-    if (await run("gallery-bulk-delete", ids => ({ ids }))) {
+    const results = await run("gallery-bulk-delete", ids => ({ ids }));
+    if (results) {
+      // Take them off every gallery view now, even if the refresh failed, so nothing still offers them.
+      const removed = new Set(results.flatMap(result => Array.isArray(result.ids) ? result.ids : []));
+      client.setQueryData<GalleryData>(galleryKey, previous => previous && { ...previous, photos: previous.photos.filter(p => !removed.has(p.id)) });
       onSelect(new Set()); done(`Removed ${plural(count, "photo")} from the gallery.`);
     }
   };

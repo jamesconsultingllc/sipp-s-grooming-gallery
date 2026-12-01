@@ -394,6 +394,19 @@ test("an upload keeps its file when every list save answered 503", async () => {
   assert.equal([...r2.objects.keys()].filter((key) => key.includes("/photos/")).length, 1, "kept: a save may have gone through");
 });
 
+test("a rotation sent for an outdated version of the photo is refused instead of rotating it again", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;
+  const first = await galleryRotate(json({ id: photo.id, degrees: 90, file: photo.file }), context(), options);
+  assert.equal(first.status, 200);
+  // The same click again (its response was lost, so the page still shows the original file).
+  const repeat = await galleryRotate(json({ id: photo.id, degrees: 90, file: photo.file }), context(), options);
+  assert.equal(repeat.status, 409, JSON.stringify(repeat.jsonBody));
+  const [saved] = r2.list("production").photos;
+  assert.equal(saved.file, first.jsonBody.photo.file);
+  assert.deepEqual([saved.width, saved.height], [20, 30], "rotated once, not twice");
+});
+
 test("two rotations at once can't silently lose one", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

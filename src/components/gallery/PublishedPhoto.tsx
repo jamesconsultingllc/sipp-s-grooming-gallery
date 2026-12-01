@@ -54,8 +54,8 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
         : <><h3 className="font-body font-semibold break-words">{photo.alt}</h3><div className="flex flex-wrap gap-2">{photo.categories.map(c => <span key={c} className="text-xs text-primary border border-primary/25 px-2 py-1 rounded-sm break-words max-w-full">{c}</span>)}</div>
         <div className="flex items-center border-t border-border pt-2 gap-1">
           {tool(`Edit ${photo.alt}`, <Pencil />, () => { setAlt(photo.alt); setSelected(photo.categories); setOriginal({ alt: photo.alt, categories: photo.categories }); setEditing(true); setMessage(""); setError(""); }, false, editButton)}
-          {tool(`Rotate ${photo.alt} left`, <RotateCcw />, () => { void change("gallery-rotate", { id: photo.id, degrees: -90 }, "Rotated"); })}
-          {tool(`Rotate ${photo.alt} right`, <RotateCw />, () => { void change("gallery-rotate", { id: photo.id, degrees: 90 }, "Rotated"); })}
+          {tool(`Rotate ${photo.alt} left`, <RotateCcw />, () => { void change("gallery-rotate", { id: photo.id, degrees: -90, file: photo.file }, "Rotated"); })}
+          {tool(`Rotate ${photo.alt} right`, <RotateCw />, () => { void change("gallery-rotate", { id: photo.id, degrees: 90, file: photo.file }, "Rotated"); })}
           {cropEnabled && tool(`Crop ${photo.alt}`, <Crop />, () => setCropping(true))}
           <span className="flex-1" />{tool(`Remove ${photo.alt}`, <Trash2 />, () => setConfirm(true), true)}
         </div></>}

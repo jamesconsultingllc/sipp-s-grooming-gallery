@@ -30,6 +30,7 @@ function AdminTools({ expire }: { expire: () => void }) {
     const next = new Set(previous); if (on) next.add(id); else next.delete(id); return next;
   }), []);
   const heading = useRef<HTMLHeadingElement>(null);
+  const focusList = useCallback(() => heading.current?.focus(), []);
   const photos = gallery.data ?? [];
   const categories = getCategories([...photos, { categories: added }]);
   const used = getCategories(photos).filter(c => photos.some(p => p.categories.some(n => n.toLowerCase() === c.toLowerCase())));
@@ -52,8 +53,10 @@ function AdminTools({ expire }: { expire: () => void }) {
     <section className={`py-8 ${picked.size ? "pb-32" : ""}`} aria-labelledby="published-heading"><div className="flex flex-wrap justify-between items-center gap-3 mb-5"><h2 id="published-heading" ref={heading} tabIndex={-1} className="text-2xl text-primary focus:outline-none">Published photos <span className="text-muted-foreground text-lg">{photos.length}</span></h2><Button variant="ghost" size="icon" aria-label="Refresh published photos" onClick={() => { void gallery.refetch(); }}><RefreshCw /></Button></div>
       <div className="grid sm:grid-cols-2 gap-3 mb-5"><Input value={search} onChange={e => setSearch(e.target.value)} aria-label="Search published photos" placeholder="Search descriptions" /><select className="h-10 rounded-md border border-input bg-background px-3 text-sm" aria-label="Filter published photos by category" value={activeFilter} onChange={e => setFilter(e.target.value)}><option>All</option>{categories.map(c => <option key={c}>{c}</option>)}</select></div>
       {notice && <p role="status" className="text-primary text-sm mb-4">{notice}</p>}
-      {photos.length > 0 && <BulkActions photos={photos} shown={filtered} selected={picked} categories={categories} onSelect={setPicked} onAdd={add} onError={onError} onDone={setNotice} />}
-      {gallery.isPending ? <p role="status" className="text-muted-foreground py-8">Loading photos…</p> : gallery.isError ? <div role="alert" className="text-destructive py-4">{gallery.error.message}</div> : !photos.length ? <p className="py-12 text-muted-foreground text-center">No uploaded photos yet.</p> : !filtered.length ? <p className="py-12 text-muted-foreground text-center">No matching photos.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">{filtered.map(photo => <PublishedPhoto key={photo.id} photo={photo} categories={categories} onAdd={add} onError={onError} onEditing={onEditing} onRemoved={() => { setNotice("Removed from the gallery"); select(photo.id, false); heading.current?.focus(); }} checked={picked.has(photo.id)} onSelect={on => select(photo.id, on)} />)}</div>}
+      {photos.length > 0 && <BulkActions photos={photos} shown={filtered} selected={picked} categories={categories} onSelect={setPicked} onAdd={add} onError={onError} onDone={setNotice} onFocusLost={focusList} />}
+      {/* A failed refresh keeps the last list (and any open editors) on screen, with the error above it. */}
+      {gallery.isError && gallery.data && <div role="alert" className="text-destructive text-sm mb-4">{gallery.error.message}</div>}
+      {gallery.isPending ? <p role="status" className="text-muted-foreground py-8">Loading photos…</p> : gallery.isError && !gallery.data ? <div role="alert" className="text-destructive py-4">{gallery.error.message}</div> : !photos.length ? <p className="py-12 text-muted-foreground text-center">No uploaded photos yet.</p> : !filtered.length ? <p className="py-12 text-muted-foreground text-center">No matching photos.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">{filtered.map(photo => <PublishedPhoto key={photo.id} photo={photo} categories={categories} onAdd={add} onError={onError} onEditing={onEditing} onRemoved={() => { setNotice("Removed from the gallery"); select(photo.id, false); focusList(); }} checked={picked.has(photo.id)} onSelect={on => select(photo.id, on)} />)}</div>}
     </section></>;
 }
 /** `newTab` signs in without leaving this page, so a batch or edit in progress isn't lost. */

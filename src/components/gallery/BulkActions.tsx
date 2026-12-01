@@ -25,14 +25,22 @@ function previewCategories(photo: Pick<GalleryPhoto, "categories">, add: string[
 type Props = {
   photos: GalleryPhoto[]; shown: GalleryPhoto[]; selected: Set<string>; categories: string[];
   onSelect: (ids: Set<string>) => void; onAdd: (name: string) => void; onError: (error: unknown) => void; onDone: (message: string) => void;
+  /** Called when the selection bar closes with keyboard focus inside it, or its dialog closes after the bar is gone. */
+  onFocusLost?: () => void;
 };
-export default function BulkActions({ photos, shown, selected, categories, onSelect, onAdd, onError, onDone }: Props) {
+export default function BulkActions({ photos, shown, selected, categories, onSelect, onAdd, onError, onDone, onFocusLost }: Props) {
   const client = useQueryClient();
   const [editing, setEditing] = useState(false), [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [add, setAdd] = useState<string[]>([]), [remove, setRemove] = useState<string[]>([]);
   const chosen = photos.filter(p => selected.has(p.id));
   // Close the dialogs if every selected photo disappears while they're open.
   useEffect(() => { if (!chosen.length && !busy) { setEditing(false); setConfirm(false); } }, [chosen.length, busy]);
+  // The selection bar (and the button that opened a dialog) disappears once nothing is selected, e.g. after Clear or a
+  // removal, which drops keyboard focus to the page; hand it to the list instead.
+  useEffect(() => {
+    if (!chosen.length && !busy && (!document.activeElement || document.activeElement === document.body)) onFocusLost?.();
+  }, [chosen.length, busy, onFocusLost]);
+  const closeFocus = (event: Event) => { if (!chosen.length && onFocusLost) { event.preventDefault(); onFocusLost(); } };
   const allShown = shown.length > 0 && shown.every(p => selected.has(p.id));
   const used = categories.filter(c => chosen.some(p => p.categories.some(n => same(n, c))));
   const empty = chosen.filter(p => !previewCategories(p, add, remove).length);
@@ -82,7 +90,7 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
     </div>}
 
     <Dialog open={editing} onOpenChange={open => { if (!busy) setEditing(open); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent onCloseAutoFocus={closeFocus} className="max-h-[90dvh] overflow-y-auto">
         <DialogTitle>Change categories for {plural(chosen.length, "photo")}</DialogTitle>
         <DialogDescription>Other categories on each photo stay as they are.</DialogDescription>
         <div className="space-y-6">
@@ -107,7 +115,7 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
     </Dialog>
 
     <AlertDialog open={confirm} onOpenChange={setConfirm}>
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={closeFocus}>
         <AlertDialogTitle>Remove {plural(chosen.length, "photo")}?</AlertDialogTitle>
         <AlertDialogDescription>They'll be removed from the gallery. This can't be undone.</AlertDialogDescription>
         <AlertDialogFooter>

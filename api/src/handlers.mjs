@@ -194,6 +194,9 @@ export const galleryRotate = adminAction("rotate", async (request, r2) => {
   const { manifest } = await r2.readList();
   const current = manifest.photos.find((entry) => entry.id === id);
   if (!current) throw new GalleryError(404, "That photo isn't in the gallery anymore.");
+  // The browser sends the file it saw, so a repeated click (e.g. after a lost response) can't rotate an already rotated
+  // photo a second time; it's refused until the page shows the current version.
+  if (body.file !== undefined && body.file !== current.file) throw new GalleryError(409, "This photo was changed since the page loaded it. Refresh and try again.");
 
   const image = await processImage(await r2.getPhoto(current.file), { rotate: body.degrees });
   // A new, unique file name: photos are cached for a year under their old name, and two rotations at once

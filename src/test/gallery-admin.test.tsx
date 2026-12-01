@@ -80,7 +80,7 @@ test("edits, rotates, removes after confirmation and renames", async () => {
   expect(await screen.findByText("Saved")).toBeInTheDocument();
   fireEvent.click(screen.getByLabelText("Rotate Sharp fade left"));
   expect(await screen.findByText("Rotated")).toBeInTheDocument();
-  expect(JSON.parse(String(calls("gallery-rotate")[0][1]?.body)).degrees).toBe(-90);
+  expect(JSON.parse(String(calls("gallery-rotate")[0][1]?.body))).toMatchObject({ degrees: -90, file: "photos/a.jpg" });
   fireEvent.click(screen.getByLabelText("Remove Sharp fade"));
   expect(calls("gallery-delete")).toHaveLength(0);
   fireEvent.click(await screen.findByRole("button", { name: "Keep it" }));
@@ -434,6 +434,35 @@ test("a photo being edited stays open when a refresh would filter it out", async
   expect(screen.getByLabelText("Description for Sharp fade")).toHaveValue("Unsaved text");
   fireEvent.click(screen.getByLabelText("Cancel changes to Sharp fade"));
   await waitFor(() => expect(screen.queryByLabelText("Edit Sharp fade")).not.toBeInTheDocument());
+});
+
+test("a failed refresh keeps the list and any open editor, with the error above it", async () => {
+  let failing = false;
+  handler = url => url.endsWith("gallery.json") && failing ? json({ error: "The gallery could not be loaded." }, 500) : undefined;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TooltipProvider><MemoryRouter><Admin /></MemoryRouter></TooltipProvider></QueryClientProvider>);
+  fireEvent.click(await screen.findByLabelText("Edit Sharp fade"));
+  fireEvent.change(screen.getByLabelText("Description for Sharp fade"), { target: { value: "Unsaved text" } });
+  failing = true;
+  await client.refetchQueries({ queryKey: galleryKey });
+  expect(await screen.findByText("The gallery could not be loaded.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Description for Sharp fade")).toHaveValue("Unsaved text");
+});
+
+test("keyboard focus moves to the list when the selection bar closes", async () => {
+  handler = url => url.endsWith("gallery-bulk-delete") ? json({ ids: [photo.id], environment: "preview" }) : undefined;
+  view(<Admin />);
+  fireEvent.click(await screen.findByLabelText("Select Sharp fade"));
+  const clear = screen.getByRole("button", { name: "Clear selection" });
+  clear.focus();
+  fireEvent.click(clear);
+  await waitFor(() => expect(screen.getByRole("heading", { name: /Published photos/ })).toHaveFocus());
+  fireEvent.click(screen.getByLabelText("Select Sharp fade"));
+  fireEvent.click(screen.getByRole("button", { name: /^Remove 1/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove 1 photo" }));
+  await waitFor(() => expect(calls("gallery-bulk-delete")).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Selected photos" })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("heading", { name: /Published photos/ })).toHaveFocus());
 });
 
 test("an expired session shows a notice above the tools instead of discarding work in progress", async () => {

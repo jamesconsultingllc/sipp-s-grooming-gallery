@@ -320,6 +320,16 @@ test("a rotation whose save committed but answered 503 keeps its new file", asyn
   assert.ok(!r2.objects.has(`production/${photo.file}`), "the old file was cleaned up");
 });
 
+test("a rotation whose saves all answered 503 without saving leaves no orphaned file", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;
+  const unavailable = async (request) => (request.method === "PUT" && request.url.endsWith("/gallery.json") ? new Response("ServiceUnavailable", { status: 503 }) : r2.fetcher(request));
+  const response = await galleryRotate(json({ id: photo.id, degrees: 90 }), context(), { ...options, fetcher: unavailable, sleep: async () => {} });
+  assert.equal(response.status, 503);
+  assert.equal(r2.list("production").photos[0].file, photo.file, "nothing was saved");
+  assert.deepEqual([...r2.objects.keys()].filter((key) => key.includes("/photos/")), [`production/${photo.file}`], "the unsaved rotation's file was removed");
+});
+
 test("a rotation whose save committed but answered 503 keeps its new file when the re-read is then refused", async () => {
   const { r2, options } = setup();
   const { photo } = (await galleryUpload(upload(await jpeg(30, 20)), context(), options)).jsonBody;

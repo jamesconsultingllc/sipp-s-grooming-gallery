@@ -212,7 +212,12 @@ export const galleryRotate = adminAction("rotate", async (request, r2) => {
       return replacePhotoFile(list, id, { file, width: image.width, height: image.height });
     });
   } catch (error) {
-    if (definitelyNotSaved(error)) await r2.deletePhoto(file).catch(() => {});
+    // This file name is unique to this request, so once its saves have all answered, a fresh list that doesn't
+    // reference it proves it's unused: a committed save would have listed it, and only a later rotation (which
+    // deletes it itself) could have replaced it. If that check can't be made, keep the file.
+    const unused = definitelyNotSaved(error)
+      || await r2.readList().then(({ manifest }) => !manifest.photos.some((entry) => entry.file === file), () => false);
+    if (unused) await r2.deletePhoto(file).catch(() => {});
     throw error;
   }
   if (previous && previous !== file) await r2.deletePhoto(previous).catch(() => {});

@@ -6,7 +6,7 @@ import { vi, beforeEach, test, expect } from "vitest";
 import Admin from "@/pages/Admin";
 import PublicGallery from "@/components/gallery/PublicGallery";
 import App from "@/App";
-import { getCategories } from "@/lib/gallery-photos";
+import { galleryKey, getCategories } from "@/lib/gallery-photos";
 
 const photo = { id: "11111111-1111-4111-8111-111111111111", file: "photos/a.jpg", alt: "Sharp fade", categories: ["Fades", "Kids"], width: 100, height: 100, uploadedAt: "2026-01-01T00:00:00Z" };
 type Handler = (url: string, init?: RequestInit) => Response | undefined;
@@ -392,6 +392,74 @@ test("an open photo closes if it's removed and shows updates while open", async 
   list = [];
   await client.refetchQueries();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  // Its tile is gone too, so keyboard focus goes to the gallery rather than being lost.
+  await waitFor(() => expect(screen.getByRole("group", { name: "Gallery photos" })).toHaveFocus());
+});
+
+test("keyboard focus follows the editor, comes back after a change, and lands on the list after a removal", async () => {
+  handler = url => {
+    if (url.endsWith("gallery-rotate")) return json({ photo: { ...photo, file: "photos/b.jpg" }, environment: "preview" });
+    if (url.endsWith("gallery-delete")) return json({ id: photo.id, environment: "preview" });
+  };
+  view(<Admin />);
+  const edit = await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.click(edit);
+  expect(screen.getByLabelText("Description for Sharp fade")).toHaveFocus();
+  fireEvent.click(screen.getByLabelText("Cancel changes to Sharp fade"));
+  expect(screen.getByLabelText("Edit Sharp fade")).toHaveFocus();
+  const rotate = screen.getByLabelText("Rotate Sharp fade right");
+  rotate.focus();
+  fireEvent.click(rotate);
+  rotate.blur(); // browsers drop focus from a button once it's disabled
+  expect(await screen.findByText("Rotated")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByLabelText("Rotate Sharp fade right")).toHaveFocus());
+  fireEvent.click(screen.getByLabelText("Remove Sharp fade"));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove it" }));
+  await waitFor(() => expect(screen.getByRole("heading", { name: /Published photos/ })).toHaveFocus());
+});
+
+test("a photo being edited stays open when a refresh would filter it out", async () => {
+  const other = { ...photo, id: "33333333-3333-4333-8333-333333333333", file: "photos/c.jpg", alt: "Kids cut", categories: ["Kids"] };
+  let list = [photo, other];
+  handler = url => url.endsWith("gallery.json") ? json({ version: 1, photos: list }) : undefined;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TooltipProvider><MemoryRouter><Admin /></MemoryRouter></TooltipProvider></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Filter published photos by category"), { target: { value: "Kids" } });
+  fireEvent.click(await screen.findByLabelText("Edit Sharp fade"));
+  fireEvent.change(screen.getByLabelText("Description for Sharp fade"), { target: { value: "Unsaved text" } });
+  // Changed elsewhere so it no longer matches the Kids filter.
+  list = [{ ...photo, categories: ["Fades", "Beards"] }, other];
+  await client.refetchQueries({ queryKey: galleryKey });
+  await waitFor(() => expect(screen.getByLabelText("Filter published photos by category")).toHaveValue("Kids"));
+  expect(screen.getByLabelText("Description for Sharp fade")).toHaveValue("Unsaved text");
+  fireEvent.click(screen.getByLabelText("Cancel changes to Sharp fade"));
+  await waitFor(() => expect(screen.queryByLabelText("Edit Sharp fade")).not.toBeInTheDocument());
+});
+
+test("an expired session shows a notice above the tools instead of discarding work in progress", async () => {
+  let signedIn = true;
+  handler = url => {
+    if (url.endsWith("/.auth/me")) return json({ clientPrincipal: signedIn ? { userRoles: ["gallery_admin"] } : null });
+    if (url.endsWith("gallery-rotate")) return json({}, 401);
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TooltipProvider><MemoryRouter><Admin /></MemoryRouter></TooltipProvider></QueryClientProvider>);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" })] } });
+  fireEvent.change(screen.getByLabelText("Description for one.jpg"), { target: { value: "Typed before expiry" } });
+  fireEvent.click(screen.getByLabelText("Rotate Sharp fade right"));
+  expect(await screen.findByRole("link", { name: "Sign in (opens a new tab)" })).toHaveAttribute("target", "_blank");
+  expect(screen.getByLabelText("Description for one.jpg")).toHaveValue("Typed before expiry");
+  // Returning to the tab re-checks access; a lapsed session keeps the tools and the notice.
+  signedIn = false;
+  await client.refetchQueries({ queryKey: ["gallery-admin-access"] });
+  expect(screen.getByLabelText("Description for one.jpg")).toHaveValue("Typed before expiry");
+  expect(screen.getByRole("link", { name: "Sign in (opens a new tab)" })).toBeInTheDocument();
+  // After signing in again from the new tab, the next check clears the notice.
+  signedIn = true;
+  await client.refetchQueries({ queryKey: ["gallery-admin-access"] });
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Sign in (opens a new tab)" })).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Description for one.jpg")).toHaveValue("Typed before expiry");
 });
 
 test("photos removed elsewhere leave the selection", async () => {

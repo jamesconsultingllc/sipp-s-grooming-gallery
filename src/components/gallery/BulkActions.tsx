@@ -76,20 +76,20 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   const empty = chosen.filter(p => !previewCategories(p, add, remove).length);
   const tooMany = chosen.filter(p => previewCategories(p, add, remove).length > 5);
 
-  /** Sends the selection in batches; returns each batch's response, or null if one failed. */
-  const run = async (path: string, body: (ids: string[]) => object) => {
+  /** Sends the selection in batches; returns the responses of the batches that succeeded, and whether all did. */
+  const run = async (path: string, body: (ids: string[]) => object): Promise<{ results: { changed?: number; ids?: string[] }[]; ok: boolean }> => {
     setBusy(true); setError("");
     const ids = chosen.map(p => p.id), results: { changed?: number; ids?: string[] }[] = [];
     try {
       for (let i = 0; i < ids.length; i += BATCH) results.push(await galleryRequest(path, body(ids.slice(i, i + BATCH))));
-      return results;
-    } catch (e) { setError(e instanceof Error ? e.message : "The change could not be completed."); onError(e); return null; }
+      return { results, ok: true };
+    } catch (e) { setError(e instanceof Error ? e.message : "The change could not be completed."); onError(e); return { results, ok: false }; }
     // Stay busy until the list has refreshed, so the buttons can't resend the change for photos it already handled.
     finally { await client.invalidateQueries({ queryKey: galleryKey }).catch(() => {}); setBusy(false); }
   };
   const applyCategories = async () => {
-    const results = await run("gallery-bulk-categories", ids => ({ ids, add, remove }));
-    if (!results) return;
+    const { results, ok } = await run("gallery-bulk-categories", ids => ({ ids, add, remove }));
+    if (!ok) return;
     setEditing(false);
     // Report what the server changed: a category renamed or removed meanwhile (e.g. in another tab) can leave less to do.
     const changed = results.reduce((sum, result) => sum + (typeof result.changed === "number" ? result.changed : 0), 0);
@@ -97,13 +97,16 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
   };
   const removeSelected = async () => {
     const count = chosen.length;
-    const results = await run("gallery-bulk-delete", ids => ({ ids }));
-    if (results) {
-      // Take them off every gallery view now, even if the refresh failed, so nothing still offers them.
-      const removed = new Set(results.flatMap(result => Array.isArray(result.ids) ? result.ids : []));
-      client.setQueryData<GalleryData>(galleryKey, previous => previous && { ...previous, photos: previous.photos.filter(p => !removed.has(p.id)) });
-      onSelect(new Set()); done(`Removed ${plural(count, "photo")} from the gallery.`);
+    const { results, ok } = await run("gallery-bulk-delete", ids => ({ ids }));
+    // Take what was removed off every gallery view now, even if a later batch or the refresh failed, so nothing still
+    // offers those photos; only the ones that weren't removed stay selected for another try.
+    const removed = new Set(results.flatMap(result => Array.isArray(result.ids) ? result.ids : []));
+    if (removed.size) client.setQueryData<GalleryData>(galleryKey, previous => previous && { ...previous, photos: previous.photos.filter(p => !removed.has(p.id)) });
+    if (!ok) {
+      if (removed.size) { onSelect(new Set([...selected].filter(id => !removed.has(id)))); onDone(`Removed ${plural(removed.size, "photo")}; the others weren't removed.`); }
+      return;
     }
+    onSelect(new Set()); done(`Removed ${plural(count, "photo")} from the gallery.`);
   };
   // The page notice sits above the photos, which may be scrolled out of view, so confirm with a toast too.
   const done = (message: string) => { onDone(message); toast.success(message); };

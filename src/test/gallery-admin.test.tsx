@@ -310,6 +310,45 @@ test("bulk tools stay disabled until the list has refreshed after a change", asy
   expect(calls("gallery-bulk-categories")).toHaveLength(1);
 });
 
+test("a draft keeps showing a selected category that left the gallery's list, so it can be deselected", async () => {
+  let list = [photo];
+  handler = url => url.endsWith("gallery.json") ? json({ version: 1, photos: list }) : undefined;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TooltipProvider><MemoryRouter><Admin /></MemoryRouter></TooltipProvider></QueryClientProvider>);
+  await screen.findByLabelText("Edit Sharp fade");
+  fireEvent.change(screen.getByLabelText("Choose photos to upload"), { target: { files: [new File(["a"], "one.jpg", { type: "image/jpeg" })] } });
+  fireEvent.click(screen.getByLabelText("Kids for one.jpg"));
+  // Renamed elsewhere: no photo uses "Kids" any more.
+  list = [{ ...photo, categories: ["Fades", "Children"] }];
+  await client.refetchQueries({ queryKey: galleryKey });
+  await screen.findByLabelText("Children for one.jpg");
+  const kids = screen.getByLabelText("Kids for one.jpg");
+  expect(kids).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(kids);
+  expect(screen.queryByLabelText("Kids for one.jpg")).not.toBeInTheDocument();
+});
+
+test("a bulk removal that fails partway still drops the photos it removed and keeps the rest selected", async () => {
+  const many = Array.from({ length: 101 }, (_, i) => ({ ...photo, id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, file: `photos/${i}.jpg`, alt: `Photo ${i}` }));
+  let list = many;
+  handler = (url, init) => {
+    if (url.endsWith("gallery.json")) return json({ version: 1, photos: list });
+    if (url.endsWith("gallery-bulk-delete")) {
+      const { ids } = JSON.parse(String(init?.body)) as { ids: string[] };
+      if (ids.length === 100) { list = list.filter(p => !ids.includes(p.id)); return json({ ids, environment: "preview" }); }
+      return json({ error: "The photo storage didn't respond. Please try again." }, 502);
+    }
+  };
+  view(<Admin />);
+  fireEvent.click(await screen.findByLabelText("Select all 101 shown photos"));
+  fireEvent.click(screen.getByRole("button", { name: /^Remove 101/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes, remove 101 photos" }));
+  expect(await screen.findByText("Removed 100 photos; the others weren't removed.")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Edit Photo 0")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Edit Photo 100")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Selected photos" })).toHaveTextContent("1 selected");
+});
+
 test("a storage error loading the list is not treated as an expired session", async () => {
   handler = url => url.endsWith("gallery.json") ? new Response("Forbidden", { status: 403 }) : undefined;
   view(<Admin />);

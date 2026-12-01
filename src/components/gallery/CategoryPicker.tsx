@@ -19,9 +19,12 @@ export default function CategoryPicker({ description, categories, selected, onCh
     }
     onAdd(canonical); setName(""); setError("");
   };
+  // Selected categories stay listed even if they've left the gallery's list (e.g. renamed or removed elsewhere), so a
+  // draft never holds a selection that can't be seen or deselected.
+  const shown = [...categories, ...selected.filter(s => !categories.some(c => c.toLowerCase() === s.toLowerCase()))];
   return <fieldset disabled={disabled} aria-label={`Categories for ${description}`} className="space-y-3 min-w-0">
     <legend className="text-sm font-medium mb-2">{legend} <span className="text-muted-foreground">{selected.length}/5</span></legend>
-    <div className="flex flex-wrap gap-2">{categories.map(category => {
+    <div className="flex flex-wrap gap-2">{shown.map(category => {
       const pressed = selected.some(c => c.toLowerCase() === category.toLowerCase());
       return <Button type="button" size="sm" variant={pressed ? "default" : "outline"} key={category} aria-pressed={pressed} aria-label={`${category} for ${description}`} disabled={disabled || (!pressed && selected.length >= 5)}
         onClick={() => onChange(pressed ? selected.filter(c => c.toLowerCase() !== category.toLowerCase()) : [...selected, category])} className="max-w-full whitespace-normal h-auto min-h-10 break-words">

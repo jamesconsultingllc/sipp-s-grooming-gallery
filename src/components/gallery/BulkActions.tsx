@@ -56,7 +56,12 @@ export default function BulkActions({ photos, shown, selected, categories, onSel
     const target = editing ? apply.current : opener.current;
     if (target?.isConnected) target.focus();
   }, [busy, editing]);
-  const closeFocus = (event: Event) => { if (!chosen.length && onFocusLost) { event.preventDefault(); onFocusLost(); } };
+  // A closing dialog returns focus to the button that opened it, set explicitly because some browsers (Safari) don't
+  // focus a clicked button; if the selection bar is gone, focus goes to the list.
+  const closeFocus = (event: Event) => {
+    event.preventDefault();
+    if (chosen.length && opener.current?.isConnected) opener.current.focus(); else onFocusLost?.();
+  };
   const allShown = shown.length > 0 && shown.every(p => selected.has(p.id));
   const used = categories.filter(c => chosen.some(p => p.categories.some(n => same(n, c))));
   const empty = chosen.filter(p => !previewCategories(p, add, remove).length);

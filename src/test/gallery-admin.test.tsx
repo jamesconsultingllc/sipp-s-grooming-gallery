@@ -530,6 +530,28 @@ test("keyboard focus comes back after uploads, renames and a failed bulk removal
   await waitFor(() => expect(screen.getByRole("button", { name: /^Remove 1/ })).toHaveFocus());
 });
 
+test("closing or cancelling a dialog returns focus to the button that opened it, even if the click didn't focus it", async () => {
+  // fireEvent.click doesn't focus the button, like a mouse click in Safari.
+  const { unmount } = view(<PublicGallery />);
+  fireEvent.click(await screen.findByLabelText("View Sharp fade"));
+  await screen.findByRole("dialog");
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.getByLabelText("View Sharp fade")).toHaveFocus());
+  unmount();
+
+  view(<Admin />);
+  fireEvent.click(await screen.findByLabelText("Remove Sharp fade"));
+  fireEvent.click(await screen.findByRole("button", { name: "Keep it" }));
+  await waitFor(() => expect(screen.getByLabelText("Remove Sharp fade")).toHaveFocus());
+  fireEvent.click(screen.getByLabelText("Select Sharp fade"));
+  fireEvent.click(screen.getByRole("button", { name: "Change categories" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Change categories" })).toHaveFocus());
+  fireEvent.click(screen.getByRole("button", { name: /^Remove 1/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Keep them" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Remove 1/ })).toHaveFocus());
+});
+
 test("an expired session shows a notice above the tools instead of discarding work in progress", async () => {
   let signedIn = true;
   handler = url => {

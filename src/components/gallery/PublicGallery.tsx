@@ -6,7 +6,8 @@ import { allCategories, getCategories, isReservedCategory, matchesCategory, phot
 export default function PublicGallery({ compact = false }: { compact?: boolean }) {
   const { data, isError } = useGalleryData();
   const [filter, setFilter] = useState(allCategories), [selectedId, setSelectedId] = useState<string | null>(null);
-  // Closing a photo returns focus to its tile; if the tile is gone (the photo was removed), focus goes to the grid instead.
+  // Closing a photo returns focus to its tile, set explicitly because some browsers (Safari) don't focus a clicked button;
+  // if the tile is gone (the photo was removed), focus goes to the grid instead.
   const opener = useRef<HTMLElement | null>(null), grid = useRef<HTMLDivElement>(null);
   const uploaded = data?.photos ?? [];
   // On a failed refresh React Query keeps the last list, which may already hold imported built-ins.
@@ -26,6 +27,6 @@ export default function PublicGallery({ compact = false }: { compact?: boolean }
       <div className="absolute inset-x-0 bottom-0 bg-background/80 p-3 text-left opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"><span className="block font-body text-xs text-primary whitespace-normal break-words">{photo.categories.join(" · ")}</span><span className="block mt-1 font-display text-sm text-foreground whitespace-normal break-words">{photo.alt}</span></div>
     </Button>)}</div>
     {!visible.length && <p className="text-center py-12 text-muted-foreground">No photos in this category yet.</p>}
-    <Dialog open={selected !== null} onOpenChange={open => { if (!open) setSelectedId(null); }}><DialogContent onCloseAutoFocus={e => { if (!opener.current?.isConnected) { e.preventDefault(); grid.current?.focus(); } }} className="max-w-5xl max-h-[95dvh] overflow-y-auto border-border bg-background p-4 sm:p-8">{selected && <><DialogTitle className="font-display pr-8 break-words">{selected.alt}</DialogTitle><img src={photoUrl(selected, 1600)} alt={selected.alt} className="max-h-[75dvh] max-w-full mx-auto object-contain" /><p className="text-primary text-sm">{selected.categories.join(" · ")}</p></>}</DialogContent></Dialog>
+    <Dialog open={selected !== null} onOpenChange={open => { if (!open) setSelectedId(null); }}><DialogContent onCloseAutoFocus={e => { e.preventDefault(); (opener.current?.isConnected ? opener.current : grid.current)?.focus(); }} className="max-w-5xl max-h-[95dvh] overflow-y-auto border-border bg-background p-4 sm:p-8">{selected && <><DialogTitle className="font-display pr-8 break-words">{selected.alt}</DialogTitle><img src={photoUrl(selected, 1600)} alt={selected.alt} className="max-h-[75dvh] max-w-full mx-auto object-contain" /><p className="text-primary text-sm">{selected.categories.join(" · ")}</p></>}</DialogContent></Dialog>
   </>;
 }

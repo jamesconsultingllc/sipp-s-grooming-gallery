@@ -20,7 +20,7 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
   useEffect(() => { if (!onEditing) return; onEditing(photo.id, editing); return () => onEditing(photo.id, false); }, [photo.id, editing, onEditing]);
   // Keyboard focus: the editor's description gets it on opening and the Edit button on closing. A button that starts a
   // change is disabled while it runs, which drops focus to the page, so it gets focus back unless something else took it.
-  const editButton = useRef<HTMLButtonElement>(null), returnFocus = useRef<HTMLElement | null>(null), wasEditing = useRef(editing);
+  const editButton = useRef<HTMLButtonElement>(null), removeButton = useRef<HTMLButtonElement>(null), returnFocus = useRef<HTMLElement | null>(null), wasEditing = useRef(editing);
   useEffect(() => { if (wasEditing.current && !editing) editButton.current?.focus(); wasEditing.current = editing; }, [editing]);
   useEffect(() => {
     if (busy) return;
@@ -57,12 +57,12 @@ export default function PublishedPhoto({ photo, categories, onAdd, onError, onRe
           {tool(`Rotate ${photo.alt} left`, <RotateCcw />, () => { void change("gallery-rotate", { id: photo.id, degrees: -90, file: photo.file }, "Rotated"); })}
           {tool(`Rotate ${photo.alt} right`, <RotateCw />, () => { void change("gallery-rotate", { id: photo.id, degrees: 90, file: photo.file }, "Rotated"); })}
           {cropEnabled && tool(`Crop ${photo.alt}`, <Crop />, () => setCropping(true))}
-          <span className="flex-1" />{tool(`Remove ${photo.alt}`, <Trash2 />, () => setConfirm(true), true)}
+          <span className="flex-1" />{tool(`Remove ${photo.alt}`, <Trash2 />, () => setConfirm(true), true, removeButton)}
         </div></>}
       {busy && <p role="status" className="text-sm text-muted-foreground">Updating…</p>}
       {message && <p role="status" className="text-sm text-primary">{message}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>
-    <AlertDialog open={confirm} onOpenChange={setConfirm}><AlertDialogContent><AlertDialogTitle>Remove this photo?</AlertDialogTitle><AlertDialogDescription>“{photo.alt}” will be removed from the gallery.</AlertDialogDescription><AlertDialogFooter><AlertDialogCancel>Keep it</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { void change("gallery-delete", { id: photo.id }, "Removed from the gallery"); }}>Yes, remove it</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={confirm} onOpenChange={setConfirm}><AlertDialogContent onCloseAutoFocus={e => { e.preventDefault(); removeButton.current?.focus(); }}><AlertDialogTitle>Remove this photo?</AlertDialogTitle><AlertDialogDescription>“{photo.alt}” will be removed from the gallery.</AlertDialogDescription><AlertDialogFooter><AlertDialogCancel>Keep it</AlertDialogCancel><AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { void change("gallery-delete", { id: photo.id }, "Removed from the gallery"); }}>Yes, remove it</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     {cropping && <CropEditor photo={photo} busy={busy} onClose={() => setCropping(false)} onSave={async crop => { if (!await change("gallery-crop", { id: photo.id, crop }, crop ? "Crop saved" : "Crop reset")) throw new Error("The crop could not be saved. Check your session and try again."); }} />}
   </article>;
 }

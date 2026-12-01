@@ -38,6 +38,8 @@ export async function makeThumbnail(file: File): Promise<Blob> {
     canvas.width = bitmap.width; canvas.height = bitmap.height;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("No canvas");
+    // White behind transparent areas, as prepareImage does for the published photo (JPEG would otherwise show black).
+    context.fillStyle = "white"; context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0);
     return await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("No preview")), "image/jpeg", 0.7));
   } finally { bitmap.close(); }

@@ -135,6 +135,18 @@ export function createR2(config, prefix, fetcher = fetch, { sleep = pause } = {}
       if (!response.ok) throw await fail(response, `saving ${file}`);
     },
 
+    /** Names (relative to this environment's folder) of the stored files whose names start with `keyPrefix`. */
+    async listFiles(keyPrefix) {
+      const url = `https://${config.accountId}.r2.cloudflarestorage.com/${config.bucket}?list-type=2&prefix=${encodeURIComponent(`${prefix}/${keyPrefix}`)}`;
+      const response = await fetcher(await aws.sign(url, { method: "GET" }));
+      if (!response.ok) throw await fail(response, `listing ${keyPrefix}`);
+      const xml = await response.text();
+      return [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)]
+        .map((match) => match[1].replace(/&amp;/g, "&"))
+        .filter((key) => key.startsWith(`${prefix}/${keyPrefix}`))
+        .map((key) => key.slice(prefix.length + 1));
+    },
+
     async deletePhoto(file) {
       const response = await send(file, { method: "DELETE" });
       if (!response.ok && response.status !== 404) throw await fail(response, `deleting ${file}`);

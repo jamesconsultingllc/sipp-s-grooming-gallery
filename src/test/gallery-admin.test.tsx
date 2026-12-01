@@ -7,6 +7,7 @@ import Admin from "@/pages/Admin";
 import PublicGallery from "@/components/gallery/PublicGallery";
 import App from "@/App";
 import { galleryKey, getCategories } from "@/lib/gallery-photos";
+import { makeThumbnail, prepareImage } from "@/lib/gallery-uploads";
 
 const photo = { id: "11111111-1111-4111-8111-111111111111", file: "photos/a.jpg", alt: "Sharp fade", categories: ["Fades", "Kids"], width: 100, height: 100, uploadedAt: "2026-01-01T00:00:00Z" };
 type Handler = (url: string, init?: RequestInit) => Response | undefined;
@@ -368,6 +369,16 @@ test("removing the last photo in a locally added category resets the filter so t
   fireEvent.click(await screen.findByRole("button", { name: "Yes, remove it" }));
   await waitFor(() => expect(screen.getByLabelText("Filter published photos by category")).toHaveValue("All"));
   expect(await screen.findByLabelText("Edit Sharp fade")).toBeInTheDocument();
+});
+
+test("upload previews put transparent areas on white, like the published photo", async () => {
+  for (const make of [makeThumbnail, prepareImage]) {
+    const calls: string[] = [];
+    const context = { fillStyle: "", fillRect: vi.fn(() => calls.push(`fill ${context.fillStyle}`)), drawImage: vi.fn(() => calls.push("draw")) };
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => context) as never;
+    await make(new File(["a"], "logo.png", { type: "image/png" }));
+    expect(calls).toEqual(["fill white", "draw"]);
+  }
 });
 
 test("a storage error loading the list is not treated as an expired session", async () => {

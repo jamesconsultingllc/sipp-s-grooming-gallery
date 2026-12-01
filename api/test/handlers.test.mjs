@@ -147,7 +147,24 @@ test("removing takes the photo off the list and deletes its file", async () => {
   assert.equal(removed.status, 200, JSON.stringify(removed.jsonBody));
   assert.deepEqual(r2.list("production").photos, []);
   assert.ok(!r2.objects.has(`production/${photo.file}`));
-  assert.equal((await galleryDelete(json({ id: photo.id }), context(), options)).status, 404);
+  // Removing it again (e.g. a retry) succeeds; a photo that was never listed is still a 404.
+  assert.equal((await galleryDelete(json({ id: photo.id }), context(), options)).status, 200);
+  assert.equal((await galleryDelete(json({ id: "5e1f0c4a-1b2c-4d3e-8f90-0123456789ab" }), context(), options)).status, 404);
+});
+
+test("a removal retried after a lost response still deletes the photo's files, including unlisted rotations", async () => {
+  const { r2, options } = setup();
+  const { photo } = (await galleryUpload(upload(await jpeg()), context(), options)).jsonBody;
+  // A rotation file an uncertain save left unlisted.
+  r2.objects.set(`production/photos/${photo.id}-11111111-2222-4333-8444-555555555555.jpg`, { body: Buffer.from("x"), etag: '"x"' });
+  // The removal's list save commits, then the connection drops before the file cleanup.
+  const lost = async (request) => { const response = await r2.fetcher(request); if (request.method === "PUT" && request.url.endsWith("/gallery.json")) throw new TypeError("network"); return response; };
+  assert.equal((await galleryDelete(json({ id: photo.id }), context(), { ...options, fetcher: lost, sleep: async () => {} })).status, 502);
+  assert.deepEqual(r2.list("production").photos, []);
+  assert.ok(r2.objects.has(`production/${photo.file}`), "the first attempt never reached the cleanup");
+  const retry = await galleryDelete(json({ id: photo.id }), context(), options);
+  assert.equal(retry.status, 200, JSON.stringify(retry.jsonBody));
+  assert.deepEqual([...r2.objects.keys()].filter((key) => key.includes("/photos/")), [], "every file of the photo is gone");
 });
 
 test("an upload keeps its photo when the list save may have succeeded, and cleans up when it definitely failed", async () => {
@@ -464,7 +481,9 @@ test("bulk removal takes several photos off the list in one save and deletes the
   assert.deepEqual(r2.list("production").photos.map((p) => p.alt), ["Two"]);
   assert.equal(r2.log.filter((entry) => entry.method === "PUT" && entry.key.endsWith("gallery.json")).length, saves + 1);
   assert.deepEqual(files.filter((file) => r2.objects.has(`production/${file}`)).length, 1);
-  assert.equal((await galleryBulkDelete(json({ ids: [ids[0]] }), context(), options)).status, 404);
+  // Already removed: success again (finishing any cleanup); never-listed IDs alone are a 404.
+  assert.deepEqual((await galleryBulkDelete(json({ ids: [ids[0]] }), context(), options)).jsonBody.ids, [ids[0]]);
+  assert.equal((await galleryBulkDelete(json({ ids: ["5e1f0c4a-1b2c-4d3e-8f90-0123456789ab"] }), context(), options)).status, 404);
   assert.equal((await galleryBulkDelete(json({ ids: [] }), context(), options)).status, 400);
   assert.equal((await galleryBulkDelete(json({ ids: ["../gallery.json"] }), context(), options)).status, 400);
   assert.equal((await galleryBulkDelete(json({ ids: Array(101).fill(ids[1]) }), context(), options)).status, 400);

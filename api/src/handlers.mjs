@@ -225,25 +225,50 @@ export const galleryRotate = adminAction("rotate", async (request, r2) => {
   return { photo: updated.photos.find((entry) => entry.id === id) };
 });
 
+/**
+ * Deletes every stored file of removed photos: the upload and any rotations, including files an uncertain save left
+ * unlisted. Every file a photo has is named photos/<id>…, and only IDs in removedIds are passed, which can never be
+ * listed again. The removal is already saved, so a file that can't be deleted only costs a little storage.
+ */
+async function deleteFilesOf(r2, ids, context) {
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const files = await r2.listFiles(`photos/${id}`);
+      const results = await Promise.allSettled(files.map((file) => r2.deletePhoto(file)));
+      results.forEach((result, index) => { if (result.status === "rejected") context.warn(`Couldn't delete ${files[index]}.`, result.reason); });
+    } catch (error) {
+      context.warn(`Couldn't list the files of ${id}.`, error);
+    }
+  }));
+}
+
+/** The requested IDs the list records as removed (so a retry can finish their cleanup), or a 404 if none are. */
+async function alreadyRemoved(r2, ids, error) {
+  if (error.status !== 404) throw error;
+  const removedIds = new Set((await r2.readList()).manifest.removedIds ?? []);
+  const found = ids.filter((id) => removedIds.has(id));
+  if (!found.length) throw error;
+  return found;
+}
+
 export const galleryDelete = adminAction("delete", async (request, r2, context) => {
   const body = await readJson(request);
   const id = photoId(body.id);
-  // Remove it from the list first so it disappears from the gallery immediately.
-  const { photo } = await r2.updateList((list) => removePhoto(list, id));
-  // The removal is already saved; a file that fails to delete only costs a little storage.
-  await r2.deletePhoto(photo.file).catch((error) => context.warn(`Couldn't delete ${photo.file}.`, error));
+  // Remove it from the list first so it disappears from the gallery immediately. A retry after a lost response (or a
+  // save that committed despite an error) finds it already removed: that's success, and the file cleanup still runs.
+  await r2.updateList((list) => removePhoto(list, id)).catch((error) => alreadyRemoved(r2, [id], error));
+  await deleteFilesOf(r2, [id], context);
   return { id };
 });
 
 export const galleryBulkDelete = adminAction("bulk delete", async (request, r2, context) => {
   const ids = bulkIds((await readJson(request)).ids);
-  const { removed } = await r2.updateList((list) => removePhotos(list, ids));
-  // The list no longer shows them; a file that fails to delete only costs a little storage.
-  const results = await Promise.allSettled(removed.map((photo) => r2.deletePhoto(photo.file)));
-  results.forEach((result, index) => {
-    if (result.status === "rejected") context.warn(`Couldn't delete ${removed[index].file}.`, result.reason);
-  });
-  return { ids: removed.map((photo) => photo.id) };
+  // As for a single removal, photos already removed (e.g. by an earlier attempt whose response was lost) count as
+  // removed, and their files are cleaned up too.
+  const removed = await r2.updateList((list) => removePhotos(list, ids))
+    .then(({ manifest }) => ids.filter((id) => manifest.removedIds?.includes(id)), (error) => alreadyRemoved(r2, ids, error));
+  await deleteFilesOf(r2, removed, context);
+  return { ids: removed };
 });
 
 export const galleryBulkCategories = adminAction("bulk category change", async (request, r2) => {

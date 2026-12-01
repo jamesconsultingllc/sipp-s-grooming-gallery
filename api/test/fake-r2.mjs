@@ -16,6 +16,10 @@ export function fakeR2({ bucket = "sipp-gallery", failWith = null, weakEtags = f
     }
     // Each branch reads the current object and acts on it without an intervening await, so conditional
     // writes are atomic like R2's.
+    if (request.method === "GET" && url.searchParams.get("list-type") === "2") {
+      const keys = [...objects.keys()].filter((name) => name.startsWith(url.searchParams.get("prefix") ?? "")).sort();
+      return new Response(`<ListBucketResult>${keys.map((name) => `<Contents><Key>${name}</Key></Contents>`).join("")}</ListBucketResult>`, { headers: { "content-type": "application/xml" } });
+    }
     if (request.method === "GET") {
       const existing = objects.get(key);
       if (!existing) return new Response("NoSuchKey", { status: 404 });

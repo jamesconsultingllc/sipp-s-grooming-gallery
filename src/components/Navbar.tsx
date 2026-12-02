@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
-import { Menu, X } from "lucide-react";
+import { LogOut, Menu, ShieldCheck, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link, useLocation } from "react-router-dom";
+import { logoutUrl, useIsGalleryAdmin } from "@/lib/admin-session";
 
 const navLinks = [
   { label: "Home", href: "/" },
@@ -12,6 +13,7 @@ const navLinks = [
 const Navbar = () => {
   const [open, setOpen] = useState(false);
   const location = useLocation();
+  const isAdmin = useIsGalleryAdmin();
 
   useEffect(() => {
     // If we're on the home page and have a hash, scroll to it on initial load/navigation
@@ -68,6 +70,21 @@ const Navbar = () => {
               </Link>
             </li>
           ))}
+          {isAdmin && (
+            <>
+              <li className="border-l border-border pl-8">
+                {/* A full page load, so Azure's server-side gallery_admin check on /admin always runs. */}
+                <a href="/admin" className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-primary hover:opacity-80 transition-opacity">
+                  <ShieldCheck size={16} aria-hidden="true" />Admin
+                </a>
+              </li>
+              <li>
+                <a href={logoutUrl} className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-muted-foreground hover:text-primary transition-colors duration-300">
+                  <LogOut size={16} aria-hidden="true" />Sign out
+                </a>
+              </li>
+            </>
+          )}
         </ul>
 
         <Link
@@ -109,6 +126,20 @@ const Navbar = () => {
                   </Link>
                 </li>
               ))}
+              {isAdmin && (
+                <>
+                  <li>
+                    <a href="/admin" onClick={() => setOpen(false)} className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-primary">
+                      <ShieldCheck size={16} aria-hidden="true" />Admin
+                    </a>
+                  </li>
+                  <li>
+                    <a href={logoutUrl} className="inline-flex items-center gap-2 text-sm font-body font-medium tracking-widest uppercase text-muted-foreground hover:text-primary transition-colors">
+                      <LogOut size={16} aria-hidden="true" />Sign out
+                    </a>
+                  </li>
+                </>
+              )}
               <li>
                 <Link
                   to="/#contact"

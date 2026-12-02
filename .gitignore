@@ -11,6 +11,7 @@ node_modules
 dist
 dist-ssr
 *.local
+local.settings.json
 
 # Editor directories and files
 .vscode/*
@@ -22,3 +23,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Written by the deploy workflow
+api/environment.json

@@ -27,8 +27,9 @@ jobs:
   swa:
     uses: jamesconsultingllc/swa-workflows/.github/workflows/free.yml@0991197019e50e53d434efd9e9f7c44b9ba68dee # main
     with:
-      # The org's self-hosted Linux runner (ubuntu-build); it needs Docker, the Azure CLI and jq.
-      runs-on: '["self-hosted", "Linux", "X64"]'
+      # This repository is public, so it uses a GitHub-hosted runner. The organization's self-hosted
+      # runners do not accept jobs from public repositories.
+      runs-on: ubuntu-latest
       api-location: api
       output-location: dist
       # Tells the upload API whether photos go to main or the preview test branch.
